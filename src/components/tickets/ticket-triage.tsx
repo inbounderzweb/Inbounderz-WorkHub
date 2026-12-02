@@ -16,7 +16,7 @@ import { EmptyState, ErrorState } from "@/components/shared/states";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { day } from "@/lib/dates";
 import { EmployeeDrawer } from "@/components/workload/employee-drawer";
-import { ReviewerPicker } from "./reviewer-picker";
+import { CoReviewerPicker, ReviewerPicker } from "./reviewer-picker";
 import { api, ApiClientError, fetcher, qs } from "@/lib/http";
 import { cn } from "@/lib/utils";
 import type { TicketDetailDTO, WorkloadRowDTO } from "@/types/dto";
@@ -43,6 +43,7 @@ export function TicketTriagePanel({ ticket, onDone }: { ticket: TicketDetailDTO;
   const [hours, setHours] = useState(ticket.estimatedHours != null ? String(ticket.estimatedHours) : "");
   const [expected, setExpected] = useState(ticket.expectedCompletion?.slice(0, 10) ?? ticket.dueDate?.slice(0, 10) ?? "");
   const [reviewer, setReviewer] = useState<string | null>(ticket.assignedReviewer?.id ?? null);
+  const [coReviewers, setCoReviewers] = useState<string[]>(ticket.coReviewers.map((c) => c.id));
   const [note, setNote] = useState("");
   const [override, setOverride] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -63,7 +64,7 @@ export function TicketTriagePanel({ ticket, onDone }: { ticket: TicketDetailDTO;
         body: {
           action,
           ...(withAssignee ? { assignee: picked } : {}),
-          ...(reviewer ? { reviewer } : {}),
+          ...(reviewer ? { reviewer, coReviewers: coReviewers.filter((c) => c !== reviewer && c !== picked) } : {}),
           estimatedHours: hours === "" ? null : Number(hours),
           expectedCompletion: expected || null,
           overrideCapacity: override,
@@ -181,6 +182,12 @@ export function TicketTriagePanel({ ticket, onDone }: { ticket: TicketDetailDTO;
           description={reviewer ? "This person reviews the finished work, not the person who raised the ticket." : "Optional. Without a reviewer, the person who raised the ticket reviews the work."}
         >
           <ReviewerPicker id="tr-reviewer" ticketId={ticket.id} value={reviewer} onChange={setReviewer} excludeId={picked ?? ticket.assignee?.id} />
+          {reviewer ? (
+            <div className="mt-2 space-y-1">
+              <p className="text-xs text-muted-foreground">Need more than one reviewer? Add them here. The ticket closes only after every reviewer approves.</p>
+              <CoReviewerPicker ticketId={ticket.id} value={coReviewers} onChange={setCoReviewers} excludeIds={[reviewer, picked, ticket.assignee?.id]} />
+            </div>
+          ) : null}
         </FormRow>
 
         <div className="grid gap-3 sm:grid-cols-2">

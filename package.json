@@ -23,6 +23,7 @@
     "test:clients": "node scripts/test-clients.mjs",
     "test:requirements-rules": "tsx scripts/test-requirements-rules.ts",
     "test:handover": "node scripts/test-handover.mjs",
+    "test:department-workflow": "tsx scripts/test-department-workflow.ts",
     "test:onboarding-transactions": "tsx scripts/test-onboarding-transactions.ts",
     "test:client-migration": "node scripts/test-client-migration.mjs",
     "test:onboarding-ui": "node scripts/test-onboarding-ui.mjs"

@@ -26,7 +26,7 @@ import type {
   updateMilestoneSchema,
   updateProjectSchema,
 } from "@/lib/validations/project";
-import { AuditLog, Department, Milestone, Project, ProjectMember, Task, TaskActivity, User } from "@/models";
+import { AuditLog, Client, Department, Milestone, Project, ProjectMember, Task, TaskActivity, User } from "@/models";
 import type {
   ActivityDTO,
   MilestoneDTO,
@@ -46,6 +46,7 @@ import {
 } from "./access";
 import { DEPT_REF_FIELDS, iso, toDepartmentRef, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { EMPTY_PROGRESS, progressFor } from "./progress.service";
+import { markSeen } from "./seen.service";
 import { oid, type Filter } from "./scope";
 import { listAttachments } from "./attachment.service";
 import { loadHandoverView } from "./handover.service";
@@ -123,10 +124,8 @@ async function validateAllocation(
 }
 
 async function resolveManager(user: CurrentUser, requested: string | null | undefined): Promise<Types.ObjectId> {
-  if (user.role === "PROJECT_MANAGER") {
-    if (requested && requested !== user.id) throw forbidden("Project Managers create projects they manage themselves");
-    return oid(user.id);
-  }
+  // A Project Manager manages what they create unless they pick another active Project Manager.
+  if (user.role === "PROJECT_MANAGER" && (!requested || requested === user.id)) return oid(user.id);
   if (!requested) throw unprocessable("Select a project manager", { manager: "Select a project manager" });
   const mgr = await User.findById(requested).select("name status role").lean();
   if (!mgr || mgr.status !== "ACTIVE") throw unprocessable("Manager not found or inactive", { manager: "Manager not found or inactive" });
@@ -251,9 +250,12 @@ function toMemberDTO(m: any, openTasks: Map<string, number>): ProjectMemberDTO {
 
 export async function getProject(user: CurrentUser, id: string): Promise<ProjectDetailDTO> {
   const { ctx, project } = await loadVisibleProject(user, id);
+  markSeen(user.id, "project", project._id);
   const p = await Project.findById(project._id)
     .populate("manager", USER_REF_FIELDS)
     .populate("departments", DEPT_REF_FIELDS)
+    .populate("departmentMessages.department", "name color")
+    .populate("departmentMessages.by", USER_REF_FIELDS)
     .lean();
 
   const [members, progress, milestones, milestoneCounts, openByOwner, timeline, documents] = await Promise.all([
@@ -298,6 +300,11 @@ export async function getProject(user: CurrentUser, id: string): Promise<Project
     clientRef: view.clientRef,
     handover: view.handover,
     services: view.services,
+    departmentRequests: view.departmentRequests,
+    // Everyone sees only the messages written for their own department, except the Project Manager, Sales and Admin.
+    departmentMessages: ((p as any)?.departmentMessages ?? [])
+      .filter((m: any) => ["SUPER_ADMIN", "PROJECT_MANAGER", "SALES_EXECUTIVE"].includes(user.role) || String(m.department?._id) === user.departmentId || ctx.headed.has(String(m.department?._id)) || ctx.led.has(String(m.department?._id)))
+      .map((m: any) => ({ department: { id: String(m.department?._id), name: m.department?.name ?? "Department", color: m.department?.color ?? "#16a34a" }, message: m.message, by: toUserRef(m.by), at: iso(m.at) })),
     members: members.filter((m) => m.isActive).map((m) => toMemberDTO(m, openMap)),
     formerMembers: members.filter((m) => !m.isActive).map((m) => toMemberDTO(m, openMap)),
     milestones: milestones.map(
@@ -415,11 +422,20 @@ export async function createProject(user: CurrentUser, input: CreateInput): Prom
   const managerId = await resolveManager(user, input.manager);
   const members = input.members.filter((m) => m.user !== managerId.toString());
   await validateAllocation(input.departments, members);
+  let clientRef: Types.ObjectId | null = null;
+  if (input.clientRef) {
+    const linked: any = await Client.findById(input.clientRef).select("name status").lean();
+    if (!linked || linked.status === "ARCHIVED") throw unprocessable("Choose an active client", { client: "Client not found" });
+    clientRef = linked._id;
+    input.client = linked.name;
+  }
 
   const project = await Project.create({
     code: await generateProjectCode(),
     name: input.name,
     client: input.client,
+    clientRef,
+    departmentMessages: input.departmentMessages.filter((m) => m.message && input.departments.includes(m.department)).map((m) => ({ department: oid(m.department), message: m.message, by: oid(user.id), at: new Date() })),
     description: input.description,
     notes: input.notes,
     status: input.status,
@@ -474,6 +490,21 @@ export async function createProject(user: CurrentUser, input: CreateInput): Prom
     entityType: "Project",
     entityId: project._id,
   });
+
+  // Department-wise messages from the creator go only to that department's head and the people allocated from it.
+  const messages = input.departmentMessages.filter((m) => m.message && input.departments.includes(m.department));
+  if (messages.length) {
+    const depts: any[] = await Department.find({ _id: { $in: messages.map((m) => oid(m.department)) } }).select("name head").lean();
+    for (const m of messages) {
+      const d = depts.find((x) => String(x._id) === m.department);
+      if (!d) continue;
+      await notify({
+        recipients: [d.head, ...members.filter((x) => x.department === m.department).map((x) => x.user)],
+        actorId: user.id, type: "PROJECT", actionable: true, link: `/projects/${project._id}`, entityType: "Project", entityId: project._id,
+        title: `Message for ${d.name}: ${project.name}`, message: `${user.name}: ${m.message}`.slice(0, 1000),
+      });
+    }
+  }
 
   const fresh = await Project.findById(project._id).populate("manager", USER_REF_FIELDS).populate("departments", DEPT_REF_FIELDS).lean();
   return toProjectDTO(fresh, EMPTY_PROGRESS, members.length + 1);

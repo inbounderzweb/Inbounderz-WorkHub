@@ -50,6 +50,8 @@ export const createProjectSchema = z
   .object({
     ...projectFields,
     client: projectFields.client.optional().default(""),
+    /** Set when the project is created from an existing client record. */
+    clientRef: optionalObjectId,
     description: projectFields.description.optional().default(""),
     notes: projectFields.notes.optional().default(""),
     priority: projectFields.priority.default("MEDIUM"),
@@ -57,6 +59,8 @@ export const createProjectSchema = z
     budget: budgetSchema.optional().default(null),
     approvalMode: projectFields.approvalMode.default("DEPARTMENT"),
     members: z.array(projectMemberInputSchema).max(300).optional().default([]),
+    /** An instruction for one department, delivered as a notification to its head and allocated people. */
+    departmentMessages: z.array(z.object({ department: objectId, message: z.string().trim().max(1000, "Keep the message under 1000 characters") })).max(30).optional().default([]),
   })
   .refine(datesInOrder, datesMessage);
 export type CreateProjectInput = z.input<typeof createProjectSchema>;

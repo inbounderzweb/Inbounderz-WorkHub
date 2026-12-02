@@ -161,5 +161,6 @@ export function canReviewTask(ctx: AccessContext, task: TaskLike): boolean {
   if (ctx.isAdmin || ctx.managed.has(s(task.project))) return true;
   if (task.approvalMode === "PROJECT_MANAGER") return false;
   const dept = s(task.department);
-  return !!dept && (ctx.headed.has(dept) || ctx.led.has(dept));
+  // The project-level Department Head the Project Manager named counts too.
+  return !!dept && (ctx.headed.has(dept) || ctx.led.has(dept) || leadsProjectDepartment(ctx, task.project, dept));
 }

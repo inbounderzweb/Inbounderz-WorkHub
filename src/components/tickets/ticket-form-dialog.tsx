@@ -47,18 +47,21 @@ export function TicketFormDialog({
   open,
   onOpenChange,
   ticket,
+  initialTask,
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   ticket?: TicketDetailDTO;
+  /** Raise the ticket from this task: it is linked automatically and the project/task pickers are hidden. */
+  initialTask?: { id: string; label: string };
   onSaved?: (t: Pick<TicketDTO, "id">) => void;
 }) {
   const me = useCurrentUser();
   const isEdit = !!ticket;
   const [linkDraft, setLinkDraft] = useState("");
   const [linkError, setLinkError] = useState<string | null>(null);
-  const form = useForm<CreateTicketInput>({ resolver: zodResolver(createTicketSchema) as never, defaultValues: defaults(ticket) });
+  const form = useForm<CreateTicketInput>({ resolver: zodResolver(createTicketSchema) as never, defaultValues: { ...defaults(ticket), ...(initialTask ? { task: initialTask.id } : {}) } });
   const { register, handleSubmit, control, formState, reset, setError, setValue } = form;
   const e = formState.errors;
   const [target, referenceLinks, extraDepartments, projectId] = useWatch({ control, name: ["targetDepartment", "referenceLinks", "additionalDepartments", "project"] });
@@ -67,12 +70,12 @@ export function TicketFormDialog({
 
   useEffect(() => {
     if (open) {
-      reset(defaults(ticket));
+      reset({ ...defaults(ticket), ...(initialTask ? { task: initialTask.id } : {}) });
       // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the draft when opening the dialog
       setLinkDraft("");
       setLinkError(null);
     }
-  }, [open, ticket, reset]);
+  }, [open, ticket, initialTask, reset]);
 
   const { data: allDepartments, isLoading: deptsLoading } = useTaskDepartmentOptions(open);
   const departments = (allDepartments ?? []).filter((d) => d.status === "ACTIVE");
@@ -143,6 +146,7 @@ export function TicketFormDialog({
           <FormRow label="Title" htmlFor="tk-title" required error={e.title?.message} className="sm:col-span-2">
             <Input id="tk-title" placeholder="e.g. Banner design for the Eid campaign" aria-invalid={!!e.title} {...register("title")} />
           </FormRow>
+          {initialTask ? <p className="rounded-lg border bg-muted/40 p-3 text-sm sm:col-span-2">Raised from task <span className="font-medium">{initialTask.label}</span>. It stays linked, so the whole history is in one place.</p> : <>
           <FormRow label="Project (optional)" htmlFor="tk-project" error={e.project?.message}
             description={workLocked ? "A task was already created from this ticket." : "Pick the project this work is for."}>
             <Controller control={control} name="project" render={({ field }) => (
@@ -175,6 +179,7 @@ export function TicketFormDialog({
               </Select>
             )} />
           </FormRow>
+          </>}
           <FormRow label="Requesting department" htmlFor="tk-from" description="Filled in from your profile.">
             <Input id="tk-from" value={requesting?.name ?? (me.departmentId ? "…" : "—")} disabled />
           </FormRow>

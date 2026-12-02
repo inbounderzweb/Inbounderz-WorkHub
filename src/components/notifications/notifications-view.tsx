@@ -1,5 +1,6 @@
 "use client";
 
+import { NotificationKind } from "@/components/notifications/notification-kind";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
@@ -93,6 +94,7 @@ export function NotificationsView() {
                     <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                       {n.title}
                       <span className="rounded-full border px-1.5 py-px text-[10px] font-medium text-muted-foreground">{humanize(n.type)}</span>
+                      <NotificationKind actionable={n.actionable} />
                     </p>
                     {n.message ? <p className="text-sm text-muted-foreground">{n.message}</p> : null}
                     <p className="mt-1 text-xs text-muted-foreground" title={format(new Date(n.createdAt), "PPpp")}>

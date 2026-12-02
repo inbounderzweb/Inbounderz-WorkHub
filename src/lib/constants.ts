@@ -329,6 +329,43 @@ export const REQUIREMENT_STATUS_LABELS: Record<RequirementStatus, string> = {
 };
 
 /** Every nomination of a PM is one row. Exactly one row per project is "current". */
+/** The Project Manager's verdict on one department the Sales team asked for. */
+export const DEPARTMENT_REVIEW_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
+export type DepartmentReviewStatus = (typeof DEPARTMENT_REVIEW_STATUSES)[number];
+export const DEPARTMENT_ASSIGNMENT_STATUSES = ["NOT_ASSIGNED", "ASSIGNED"] as const;
+export type DepartmentAssignmentStatus = (typeof DEPARTMENT_ASSIGNMENT_STATUSES)[number];
+
+/** Whole-request status. Derived from the handover and the department rows; only the Project Manager's actions move it. */
+export const REQUEST_STATUSES = ["PENDING_VERIFICATION", "VERIFIED", "PARTIALLY_ASSIGNED", "ASSIGNED", "REJECTED"] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+export const REQUEST_STATUS_LABELS: Record<RequestStatus, string> = {
+  PENDING_VERIFICATION: "Pending verification",
+  VERIFIED: "Verified",
+  PARTIALLY_ASSIGNED: "Partially assigned",
+  ASSIGNED: "Assigned",
+  REJECTED: "Rejected",
+};
+
+/** Department task status, independent of the request status. Derived from the linked task. */
+/** Stored state of a department's work plan. IN_PROGRESS / PARTIALLY_COMPLETED / COMPLETED are derived from its tasks. */
+export const WORK_PLAN_STATUSES = ["DRAFT", "PENDING_PM_APPROVAL", "APPROVED"] as const;
+export type WorkPlanStatus = (typeof WORK_PLAN_STATUSES)[number];
+export type WorkPlanDisplayStatus = WorkPlanStatus | "IN_PROGRESS" | "PARTIALLY_COMPLETED" | "COMPLETED";
+export const WORK_PLAN_STATUS_LABELS: Record<WorkPlanDisplayStatus, string> = {
+  DRAFT: "Draft", PENDING_PM_APPROVAL: "Pending Project Manager approval", APPROVED: "Approved", IN_PROGRESS: "In progress", PARTIALLY_COMPLETED: "Partially completed", COMPLETED: "Completed",
+};
+
+export const DEPARTMENT_TASK_STATUSES = ["NOT_CREATED", "ASSIGNED", "IN_PROGRESS", "UNDER_REVIEW", "COMPLETED", "ON_HOLD"] as const;
+export type DepartmentTaskStatus = (typeof DEPARTMENT_TASK_STATUSES)[number];
+export const DEPARTMENT_TASK_STATUS_LABELS: Record<DepartmentTaskStatus, string> = {
+  NOT_CREATED: "Not created",
+  ASSIGNED: "Assigned",
+  IN_PROGRESS: "In progress",
+  UNDER_REVIEW: "Under review",
+  COMPLETED: "Completed",
+  ON_HOLD: "On hold",
+};
+
 export const PM_ASSIGNMENT_STATUSES = ["DRAFT", "PENDING", "ACCEPTED", "REJECTED", "SUPERSEDED"] as const;
 export type PmAssignmentStatus = (typeof PM_ASSIGNMENT_STATUSES)[number];
 

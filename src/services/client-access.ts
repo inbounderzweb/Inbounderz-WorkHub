@@ -2,7 +2,7 @@ import "server-only";
 import type { CurrentUser } from "@/lib/auth/current-user";
 import { hasPermission } from "@/lib/permissions";
 import type { ClientViewLevel } from "@/lib/constants";
-import { Project, Task } from "@/models";
+import { ClientDepartment, Department, Project, ProjectDepartment, Task } from "@/models";
 import { accessContext, projectVisibilityFilter } from "./access";
 import { oid, type Filter } from "./scope";
 
@@ -30,6 +30,8 @@ export type ClientRights = {
   archive: boolean;
   /** Admin powers: duplicate override, review resolution. */
   manage: boolean;
+  /** A department head named on this client's work sees everything except billing, tax and prices. */
+  hideBilling?: boolean;
 };
 
 const NO_RIGHTS: ClientRights = { level: "MINIMAL", update: false, editRestricted: false, changeOwner: false, changeStatus: false, archive: false, manage: false };
@@ -42,12 +44,15 @@ export async function associatedClientIds(user: CurrentUser) {
   const self = oid(user.id);
   const taskProjects = await Task.find({ $or: [{ owner: self }, { collaborators: self }], project: { $ne: null } })
     .distinct("project");
+  // A head the Project Manager named for this client may open it (limited view) before any project exists.
+  const named = await ClientDepartment.find({ head: self }).distinct("client");
   const visibility = projectVisibilityFilter(ctx);
   const or: Filter[] = [];
   if (Object.keys(visibility).length) or.push(visibility);
   if (taskProjects.length) or.push({ _id: { $in: taskProjects } });
-  if (!or.length) return [];
-  return Project.find({ clientRef: { $ne: null }, $or: or }).distinct("clientRef");
+  if (!or.length) return named;
+  const viaProjects = await Project.find({ clientRef: { $ne: null }, $or: or }).distinct("clientRef");
+  return [...viaProjects, ...named];
 }
 
 /** Mongo filter for the clients this user may know exist. */
@@ -73,7 +78,7 @@ export function clientRights(user: CurrentUser, client: { salesOwner?: unknown }
     return { level: "FULL", update: mayUpdate, editRestricted: mayUpdate, changeOwner: false, changeStatus: mayUpdate, archive: false, manage };
   }
   if (user.role === "PROJECT_MANAGER") {
-    return { level: "FULL", update: mayUpdate, editRestricted: false, changeOwner: false, changeStatus: false, archive: false, manage };
+    return { level: "FULL", update: mayUpdate, editRestricted: false, changeOwner: false, changeStatus: mayUpdate, archive: false, manage };
   }
   // Owner of the client (they created it): same rights as an owning Sales Executive, whatever their role.
   const owns = String((client.salesOwner as { _id?: unknown } | null)?._id ?? client.salesOwner ?? "") === user.id;
@@ -89,4 +94,21 @@ export function roleViewLevel(user: CurrentUser): ClientViewLevel {
   if (isAdmin(user) || user.role === "SALES_EXECUTIVE" || user.role === "PROJECT_MANAGER") return "FULL";
   if (user.role === "DEPARTMENT_HEAD" || user.role === "TEAM_LEADER") return "LIMITED";
   return "MINIMAL";
+}
+
+/**
+ * True when the user is the Department Head (or leader) named for this client's work: on the client itself, or on
+ * one of its projects, or by being the head of a department the client's work needs. They may read the whole
+ * client, minus billing, so they can prepare their department's plan.
+ */
+export async function isNamedHead(user: CurrentUser, clientId: unknown): Promise<boolean> {
+  if (user.role !== "DEPARTMENT_HEAD" && user.role !== "TEAM_LEADER") return false;
+  const me = oid(user.id);
+  if (await ClientDepartment.exists({ client: clientId as never, head: me })) return true;
+  const projects = await Project.find({ clientRef: clientId as never }).distinct("_id");
+  if (projects.length && (await ProjectDepartment.exists({ project: { $in: projects }, head: me }))) return true;
+  const headed = user.role === "DEPARTMENT_HEAD" ? await Department.find({ head: me }).distinct("_id") : [];
+  if (!headed.length) return false;
+  if (await ClientDepartment.exists({ client: clientId as never, head: null, department: { $in: headed } })) return true;
+  return !!projects.length && !!(await ProjectDepartment.exists({ project: { $in: projects }, head: null, department: { $in: headed } }));
 }

@@ -18,7 +18,7 @@ import { useDebounce } from "@/hooks/use-debounce";
 import { DEFAULT_PAGE_SIZE, humanize } from "@/lib/constants";
 import { fetcher, qs } from "@/lib/http";
 import type { ClientDTO, Paginated } from "@/types/dto";
-import { ClientStatusBadge } from "./client-badges";
+import { ClientStageBadge } from "./client-badges";
 import { ClientFormDialog } from "./client-form-dialog";
 
 export function ClientsView() {
@@ -109,7 +109,7 @@ export function ClientsView() {
                     {showContact ? <TableCell>{c.contactPerson || "—"}{c.email ? <p className="text-xs text-muted-foreground">{c.email}</p> : null}</TableCell> : null}
                     {showContact ? <TableCell>{c.salesOwner?.name ?? <span className="text-muted-foreground">Unassigned</span>}</TableCell> : null}
                     {full ? <TableCell className="tabular text-right">{c.projectCount ?? "—"}</TableCell> : null}
-                    <TableCell><ClientStatusBadge status={c.status} /></TableCell>
+                    <TableCell><ClientStageBadge status={c.status} latestProjectStatus={c.latestProjectStatus} /></TableCell>
                   </TableRow>
                 ))}
               </TableBody>

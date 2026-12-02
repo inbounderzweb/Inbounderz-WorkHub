@@ -14,6 +14,8 @@ export type NotifyInput = {
   link?: string;
   entityType?: string;
   entityId?: Id | null;
+  /** The recipient has to act (start a task, verify a request). Leave unset for "for your information". */
+  actionable?: boolean;
 };
 
 /** Creates in-app notifications. Never notifies the actor about their own action. */
@@ -34,6 +36,7 @@ export async function notify(input: NotifyInput): Promise<void> {
         link: input.link ?? "",
         entityType: input.entityType ?? "",
         entityId: input.entityId ?? null,
+        actionable: input.actionable ?? false,
       }))
     );
   } catch (err) {

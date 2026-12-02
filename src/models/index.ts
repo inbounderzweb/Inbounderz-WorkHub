@@ -22,4 +22,8 @@ export { ClientHistory } from "./ClientHistory";
 export { DuplicateReview } from "./DuplicateReview";
 export { ClientServiceRequirement } from "./ClientServiceRequirement";
 export { ProjectService } from "./ProjectService";
+export { ProjectDepartment } from "./ProjectDepartment";
+export { ClientDepartment } from "./ClientDepartment";
+export { SeenItem } from "./SeenItem";
+export { RequirementDispatch } from "./RequirementDispatch";
 export { PMAssignment } from "./PMAssignment";

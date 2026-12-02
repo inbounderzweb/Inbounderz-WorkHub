@@ -125,6 +125,8 @@ export type NotificationDTO = {
   title: string;
   message: string;
   link: string;
+  /** Needs the recipient to act, as opposed to informational. */
+  actionable: boolean;
   isRead: boolean;
   createdAt: string;
   actor: UserRef | null;
@@ -233,6 +235,10 @@ export type ProjectDetailDTO = ProjectDTO & {
   handover: HandoverDTO | null;
   /** Services confirmed for this project (from approved client requirements). */
   services: ProjectServiceDTO[];
+  /** Departments the Sales team asked for, each with its own verdict, assignment and task. */
+  departmentRequests: ProjectDepartmentDTO[];
+  /** Important instructions from the Project Manager. A department's people see only their own. */
+  departmentMessages: { department: { id: string; name: string; color: string }; message: string; by: UserRef | null; at: string | null }[];
   members: ProjectMemberDTO[];
   formerMembers: ProjectMemberDTO[];
   milestones: MilestoneDTO[];
@@ -400,6 +406,10 @@ export type TicketDTO = {
   targetDepartment: DepartmentRef | null;
   /** Reviewer chosen by the Project Manager; null on legacy tickets (the requester reviews). */
   assignedReviewer: UserRef | null;
+  /** Extra reviewers; every one of them plus the main reviewer must approve before the ticket closes. */
+  coReviewers: UserRef[];
+  /** User ids that approved in the current round. */
+  reviewApprovals: string[];
   reviewStatus: ReviewStatus;
   /** Other departments involved in this ticket. */
   additionalDepartments: DepartmentRef[];
@@ -703,6 +713,8 @@ export type ClientDTO = {
   /** What the signed-in user may do with this client. */
   can?: { update: boolean; editRestricted: boolean; changeOwner: boolean; changeStatus: boolean; archive: boolean };
   projectCount?: number;
+  /** Status of the client's most recent project, for the stage shown beside the client. */
+  latestProjectStatus?: import("@/lib/constants").ProjectStatus | null;
 };
 
 export type ClientContactDTO = {
@@ -807,8 +819,72 @@ export type ProjectServiceDTO = {
   requirementSummary: string;
 };
 
+/** One department the Sales team asked for, with the Project Manager's verdict and (once assigned) its task. */
+export type WorkPlanDeliverableDTO = {
+  id: string;
+  type: string;
+  quantity: number;
+  specifications: string;
+  assignee: UserRef | null;
+  deadline: string | null;
+  task: { id: string; taskNumber: string; status: TaskStatus } | null;
+};
+
+export type WorkPlanDTO = {
+  /** Stored status rolled up with the state of its tasks. */
+  status: import("@/lib/constants").WorkPlanDisplayStatus;
+  title: string;
+  description: string;
+  priority: TaskPriority;
+  startDate: string | null;
+  endDate: string | null;
+  instructions: string;
+  checklist: string[];
+  deliverables: WorkPlanDeliverableDTO[];
+  /** The Project Manager's note when the plan was sent back, or on approval. */
+  note: string;
+  delegated: boolean;
+  submittedBy: UserRef | null;
+};
+
+export type ProjectDepartmentDTO = {
+  id: string;
+  department: { id: string; name: string; color: string };
+  requirements: string;
+  review: { status: import("@/lib/constants").DepartmentReviewStatus; note: string; by: UserRef | null; at: string | null };
+  assigned: boolean;
+  assignees: UserRef[];
+  instructions: string;
+  deliverables: { type: string; quantity: number; specifications: string }[];
+  startDate: string | null;
+  deadline: string | null;
+  /** Null for viewers without financial access, and when no estimate was added. */
+  quotation: { amount: number | null; currency: import("@/lib/constants").Currency; note: string } | null;
+  task: { id: string; taskNumber: string; title: string } | null;
+  /** Work status, taken from the task. Independent of the request status. */
+  taskStatus: import("@/lib/constants").DepartmentTaskStatus;
+  history: { at: string; actor: UserRef | null; action: string; note: string }[];
+  /** The Department Head who owns this department's work: set on the project, else the department's own head. */
+  head: { user: UserRef; active: boolean; source: "PROJECT" | "DEPARTMENT" } | null;
+  workPlan: WorkPlanDTO | null;
+  can: { approve: boolean; reject: boolean; assign: boolean; assignHead: boolean; planEdit: boolean; planSubmit: boolean; planApprove: boolean; planDistribute: boolean };
+};
+
+/** A request waiting for the Project Manager to verify it. */
+export type PendingVerificationDTO = {
+  projectId: string;
+  code: string;
+  name: string;
+  client: string;
+  submittedAt: string | null;
+  submittedBy: UserRef | null;
+  departments: string[];
+};
+
 export type HandoverDTO = {
   assignmentId: string;
+  /** Whole-request status. Read-only for everyone except through the Project Manager's actions. */
+  requestStatus: import("@/lib/constants").RequestStatus | null;
   status: import("@/lib/constants").PmAssignmentStatus;
   sequence: number;
   primaryPm: UserRef | null;
@@ -832,3 +908,22 @@ export type PmOptionDTO = { id: string; name: string; avatarUrl: string | null; 
 /** Choices for the "Project / Task" fields when raising a ticket. */
 export type TicketProjectOptionDTO = { id: string; code: string; name: string };
 export type TicketTaskOptionDTO = { id: string; taskNumber: string; title: string };
+
+export type ClientDepartmentsDTO = {
+  items: { id: string; department: { id: string; name: string; color: string }; requirements: string; head: { user: UserRef; active: boolean } | null }[];
+  can: { edit: boolean; assignHead: boolean };
+};
+
+export type RequirementDispatchDTO = {
+  requirementId: string;
+  /** What this department must deliver for the requirement. */
+  work: string;
+  /** Who does the work; empty means the Department Head holds it. */
+  assignees: UserRef[];
+  department: { id: string; name: string; color: string };
+  task: { id: string; taskNumber: string; status: TaskStatus } | null;
+  checklist: string[];
+  startDate: string | null;
+  deadline: string | null;
+  priority: TaskPriority;
+};

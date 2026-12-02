@@ -27,6 +27,14 @@ export function formatDuration(totalSeconds: number): string {
  * server's start timestamp (corrected for clock skew), so it is accurate after reloads,
  * across tabs, and doesn't drift when the tab is throttled in the background.
  */
+const clock = (iso: string) => format(new Date(iso), "h:mm a");
+/** "19 Nov, 10:15 AM – 12:15 PM"; the end carries its date only when the session crossed midnight. */
+const span = (start: string, end: string | null) => {
+  const a = new Date(start); const b = end ? new Date(end) : null;
+  const sameDay = !b || format(a, "yyyyMMdd") === format(b, "yyyyMMdd");
+  return `${format(a, "d MMM, h:mm a")} – ${b ? (sameDay ? format(b, "h:mm a") : format(b, "d MMM, h:mm a")) : "now"}`;
+};
+
 /** Human total like "2 h 05 m" / "12 m 30 s". */
 export function formatHuman(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -73,7 +81,7 @@ export function useTimerControls(taskId: string, onChanged: () => void, kind: "t
     try {
       if (kind === "ticket") await api(`/api/tickets/${taskId}/actions`, { method: "POST", body: action === "START" ? { action: "start_timer", ...(pausePrevious ? { pausePrevious: true } : {}) } : { action: "pause_timer", message: why } });
       else await api(`/api/tasks/${taskId}/timer`, { method: "POST", body: { action, reason: why } });
-      toast.success(action === "START" ? "Timer started" : "Timer paused");
+      toast.success(action === "START" ? "Timer started" : "Timer stopped");
       setPauseOpen(false);
       setReason("");
       setConflict(null);
@@ -111,13 +119,13 @@ export function PauseDialog({ c }: { c: ReturnType<typeof useTimerControls> }) {
     <Dialog open={c.pauseOpen} onOpenChange={(o) => !c.busy && c.setPauseOpen(o)}>
       <DialogContent className="sm:max-w-md" onClick={(e) => e.stopPropagation()}>
         <DialogHeader>
-          <DialogTitle>Pause work <span className="text-sm font-normal text-muted-foreground">(note optional)</span></DialogTitle>
+          <DialogTitle>Stop timer <span className="text-sm font-normal text-muted-foreground">(note optional)</span></DialogTitle>
           <DialogDescription>Add a short note if you like (break, waiting for design…). You can skip it. Admins and managers see it in the time log.</DialogDescription>
         </DialogHeader>
         <Textarea rows={3} value={c.reason} onChange={(e) => c.setReason(e.target.value)} maxLength={500} placeholder="Note (optional) — e.g. break, waiting for design" autoFocus />
         <DialogFooter>
           <Button variant="outline" disabled={c.busy} onClick={() => c.setPauseOpen(false)}>Cancel</Button>
-          <Button disabled={c.busy} onClick={() => c.send("PAUSE", c.reason.trim())}>{c.busy ? <Spinner /> : <Pause />} Pause timer</Button>
+          <Button disabled={c.busy} onClick={() => c.send("PAUSE", c.reason.trim())}>{c.busy ? <Spinner /> : <Pause />} Stop timer</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -137,7 +145,7 @@ export function TaskTimerChip({ task, onChanged }: { task: TaskListItemDTO; onCh
           variant={t.running ? "default" : "outline"}
           className={t.running ? "bg-emerald-600 text-white hover:bg-emerald-700" : undefined}
           disabled={c.busy}
-          aria-label={t.running ? "Pause timer" : t.totalSeconds > 0 ? "Continue timer" : "Start timer"}
+          aria-label={t.running ? "Stop timer" : t.totalSeconds > 0 ? "Continue timer" : "Start timer"}
           onClick={() => (t.running ? c.setPauseOpen(true) : c.send("START"))}
         >
           {c.busy ? <Spinner /> : t.running ? <Pause /> : <Play />}
@@ -148,7 +156,7 @@ export function TaskTimerChip({ task, onChanged }: { task: TaskListItemDTO; onCh
           <span className={`font-mono text-sm tabular-nums ${t.running ? "font-semibold text-emerald-600" : "text-muted-foreground"}`}>
             <LiveClock baseSeconds={t.totalSeconds} startedAt={t.running ? t.startedAt : null} serverNow={t.serverNow} />
           </span>
-          {!t.running && t.pauseNote ? <span className="max-w-40 truncate text-[11px] text-muted-foreground" title={t.pauseNote}>Paused: {t.pauseNote}</span> : null}
+          {!t.running && t.pauseNote ? <span className="max-w-40 truncate text-[11px] text-muted-foreground" title={t.pauseNote}>Stopped: {t.pauseNote}</span> : null}
         </div>
       ) : (
         <span className="text-xs text-muted-foreground">Not started</span>
@@ -179,12 +187,12 @@ export function TimerPanel({ id, timer, canTrack, kind = "task", onChanged }: { 
             <LiveClock baseSeconds={timer.totalSeconds} startedAt={timer.running ? timer.startedAt : null} serverNow={timer.serverNow} />
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {timer.running ? `Running${timer.by ? ` · ${timer.by.name}` : ""}` : timer.totalSeconds > 0 ? `Paused · ${formatHuman(timer.totalSeconds)} worked in total` : "Not started"}
+            {timer.running ? `Started at ${clock(timer.startedAt!)}${timer.by ? ` · ${timer.by.name}` : ""}` : timer.totalSeconds > 0 ? `Stopped · ${formatHuman(timer.totalSeconds)} worked in total` : "Not started"}
           </p>
         </div>
         {can.trackTime ? (
           timer.running ? (
-            <Button variant="outline" disabled={busy} onClick={() => setPauseOpen(true)}><Pause /> Pause</Button>
+            <Button variant="outline" disabled={busy} onClick={() => setPauseOpen(true)}><Pause /> Stop</Button>
           ) : (
             <Button disabled={busy} onClick={() => send("START")}>
               {busy ? <Spinner /> : <Play />} {timer.totalSeconds > 0 ? "Continue" : "Start"}
@@ -193,19 +201,28 @@ export function TimerPanel({ id, timer, canTrack, kind = "task", onChanged }: { 
         ) : null}
       </div>
 
-      {timer.log.length ? (
+      {timer.log.length || timer.running ? (
         <div className="border-t pt-3">
           <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Time log</p>
           <ul className="max-h-64 space-y-2 overflow-y-auto text-sm">
+            {timer.running && timer.startedAt ? (
+              <li className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-medium tabular-nums text-emerald-700"><LiveClock baseSeconds={0} startedAt={timer.startedAt} serverNow={timer.serverNow} /></span>
+                  <span className="text-xs text-muted-foreground">{span(timer.startedAt, null)}</span>
+                </div>
+                <p className="mt-0.5 text-xs text-muted-foreground">{timer.by?.name ?? "—"} · Running now</p>
+              </li>
+            ) : null}
             {timer.log.map((l) => (
               <li key={l.id} className="rounded-lg border bg-muted/30 px-3 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono font-medium tabular-nums">{formatDuration(l.seconds)}</span>
-                  <span className="text-xs text-muted-foreground">{format(new Date(l.startedAt), "d MMM, HH:mm")} – {format(new Date(l.endedAt), "HH:mm")}</span>
+                  <span className="text-xs text-muted-foreground">{span(l.startedAt, l.endedAt)}</span>
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {l.user?.name ?? "—"} ·{" "}
-                  {l.pauseReason ? <span className="text-foreground">“{l.pauseReason}”</span> : l.endKind === "AUTO" ? "Stopped automatically" : "Paused (no reason given)"}
+                  {l.pauseReason ? <span className="text-foreground">“{l.pauseReason}”</span> : l.endKind === "AUTO" ? "Stopped automatically" : "Stopped"}
                 </p>
               </li>
             ))}

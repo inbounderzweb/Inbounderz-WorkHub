@@ -115,6 +115,10 @@ const TicketSchema = new Schema(
      * ("assignedTo"). Null = legacy ticket: the requester reviews the deliverable.
      */
     assignedReviewer: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    /** Extra reviewers the Project Manager added. The ticket closes only when the primary reviewer and every one of these approved. */
+    coReviewers: { type: [Schema.Types.ObjectId], ref: "User", default: [] },
+    /** Reviewers who approved in the current review round; cleared on changes requested or resubmission. */
+    reviewApprovals: { type: [Schema.Types.ObjectId], ref: "User", default: [] },
     reviewStatus: { type: String, enum: REVIEW_STATUSES, default: "NONE" },
     /** Who decided the latest review (`reviewedBy` above is the triaging Project Manager). */
     reviewDecidedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

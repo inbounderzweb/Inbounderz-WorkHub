@@ -27,6 +27,7 @@ import type {
 } from "@/services/dashboard.service";
 import { cn } from "@/lib/utils";
 import { Panel } from "./panel";
+import { PendingVerificationPanel } from "./pending-verification-panel";
 import { ActivityFeed } from "./activity-feed";
 import { TicketsPanel } from "./tickets-panel";
 import { DepartmentPerformanceChart, TaskStatusDonut, WorkloadChart } from "./charts";
@@ -39,6 +40,7 @@ export function AdminDashboardView({ data }: { data: AdminData }) {
   const s = data.stats;
   return (
     <div className="space-y-6">
+      <PendingVerificationPanel />
       <div className={grid4}>
         <StatCard label="Employees" value={s.employees} icon={Users} hint={`${s.activeEmployees} active`} href="/employees" />
         <StatCard label="Departments" value={s.departments} icon={Building2} tone="blue" hint="Active departments" href="/departments" />
@@ -118,6 +120,7 @@ export function ManagerDashboardView({ data }: { data: ManagerData }) {
   const s = data.stats;
   return (
     <div className="space-y-6">
+      <PendingVerificationPanel />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard label="Managed projects" value={s.managedProjects} icon={FolderKanban} href="/projects" />
         <StatCard label="Pending tasks" value={s.pendingTasks} icon={Clock} tone="amber" />

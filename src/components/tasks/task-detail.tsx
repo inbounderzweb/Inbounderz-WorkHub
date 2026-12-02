@@ -4,6 +4,8 @@ import { formatDay } from "@/lib/dates";
 
 import Link from "next/link";
 import { useState } from "react";
+import { useCan } from "@/components/providers/user-provider";
+import { TicketFormDialog } from "@/components/tickets/ticket-form-dialog";
 import useSWR from "swr";
 import { format, formatDistanceToNow } from "date-fns";
 import {
@@ -13,6 +15,7 @@ import {
   CheckCircle2,
   Clock,
   GitBranch,
+  Ticket,
   Link2,
   ListChecks,
   MessageSquare,
@@ -73,6 +76,8 @@ const dateFmt = (d: string | null) => (d ? format(new Date(d), "d MMM yyyy") : "
 export function TaskDetail({ id }: { id: string }) {
   const { data: t, error, isLoading, mutate } = useSWR<TaskDetailDTO>(`/api/tasks/${id}`, fetcher);
   const [statusTarget, setStatusTarget] = useState<TaskStatus | null>(null);
+  const [ticketOpen, setTicketOpen] = useState(false);
+  const canRaiseTicket = useCan("ticket:create");
   const [review, setReview] = useState<"APPROVE" | "REQUEST_CHANGES" | null>(null);
   const [workAction, setWorkAction] = useState<"REQUEST" | "REQUEST_CHANGES" | null>(null);
   const [blockerOpen, setBlockerOpen] = useState(false);
@@ -142,6 +147,7 @@ export function TaskDetail({ id }: { id: string }) {
             </div>
           </div>
           <div className="flex flex-wrap gap-2 lg:justify-end">
+            {canRaiseTicket && !["COMPLETED", "CANCELLED"].includes(t.status) ? <Button variant="outline" onClick={() => setTicketOpen(true)}><Ticket /> Raise ticket</Button> : null}
             {t.can.requestWorkApproval ? <Button onClick={() => setWorkAction("REQUEST")}><ShieldCheck /> Request Project Manager approval</Button> : null}
             {t.can.reviewWorkRequest ? <>
               <Button disabled={busy === "work-approve"} onClick={() => t.owner ? act("work-approve", () => api(`/api/tasks/${t.id}/work-approval`, { method: "POST", body: { action: "APPROVE" } }), "Work approved and assigned") : setReassignOpen(true)}><CheckCircle2 /> {t.owner ? "Approve work request" : "Approve and assign"}</Button>
@@ -436,6 +442,7 @@ export function TaskDetail({ id }: { id: string }) {
         </div>
       </div>
 
+      <TicketFormDialog open={ticketOpen} onOpenChange={setTicketOpen} initialTask={{ id: t.id, label: `${t.taskNumber} · ${t.title}` }} />
       <StatusDialog task={t} status={statusTarget} onOpenChange={(o) => !o && setStatusTarget(null)} onDone={() => mutate()} />
       <ReviewDialog taskId={t.id} decision={review} onOpenChange={(o) => !o && setReview(null)} onDone={() => mutate()} />
       <WorkApprovalDialog taskId={t.id} action={workAction} onOpenChange={(o) => !o && setWorkAction(null)} onDone={() => mutate()} />

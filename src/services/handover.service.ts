@@ -8,15 +8,17 @@ import { notify } from "@/lib/notify";
 import { hasPermission } from "@/lib/permissions";
 import { getRoleByKey } from "@/lib/roles";
 import { describeDeliverableChanges, mergeDeliverables, type DeliverableRecord } from "@/lib/deliverables";
-import { handoverTransition, teamConflicts } from "@/lib/handover";
+import { handoverTransition, requestStatusOf, teamConflicts } from "@/lib/handover";
 import { SERVICE_SHORT_LABELS, type PmAssignmentStatus, type ProjectStatus, type ServiceType } from "@/lib/constants";
 import type { CreateHandoverInput, HandoverActionInput } from "@/lib/validations/handover";
-import { Client, ClientHistory, Department, ClientServiceRequirement, PMAssignment, Project, ProjectMember, ProjectService, User } from "@/models";
-import type { HandoverDTO, PmOptionDTO, ProjectServiceDTO } from "@/types/dto";
+import { Client, ClientHistory, ClientServiceRequirement, PMAssignment, Project, ProjectMember, ProjectService, User } from "@/models";
+import type { HandoverDTO, PmOptionDTO, ProjectDepartmentDTO, ProjectServiceDTO } from "@/types/dto";
 import { accessContext, canViewProject } from "./access";
 import { clientRights } from "./client-access";
 import { iso, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { generateProjectCode, syncManagerMembership } from "./project-core";
+import { departmentOwnership } from "./work-plan.service";
+import { announceRequestedDepartments, createDepartmentRequests, loadDepartments, validateRequestedDepartments } from "./project-department.service";
 import { oid } from "./scope";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -124,6 +126,7 @@ export async function createHandover(user: CurrentUser, clientId: string, input:
   });
   if (Object.keys(errors).length) throw unprocessable("Some selected services need attention", errors);
   await validateTeam(input.team, "team");
+  await validateRequestedDepartments(input.departments);
 
   const submit = input.submit;
   const status: ProjectStatus = submit ? "HANDOVER_PENDING" : "DRAFT";
@@ -147,12 +150,15 @@ export async function createHandover(user: CurrentUser, clientId: string, input:
         [{
           code, name: input.project.name, client: client.name, clientRef: client._id,
           description: input.project.description, notes: input.project.notes, status, priority: input.project.priority,
-          currency: input.project.currency, manager: null, departments: [],
+          currency: input.project.currency, manager: null,
+          // Naming a department lets its people see the request; it does not create a task or assign anyone.
+          departments: input.departments.map((d) => oid(d.department)),
           budget: budgets.length ? budgets.reduce((a, b) => a + b, 0) : null,
           startDate: toDate(input.project.startDate), endDate: toEndOfDay(input.project.endDate), createdBy: oid(user.id),
         }],
         { session }
       );
+      await createDepartmentRequests(user, project._id, input.departments, session, client._id);
       await ProjectService.create(
         input.services.map((s, i) => {
           const r = reqById.get(s.requirementId);
@@ -195,7 +201,10 @@ export async function createHandover(user: CurrentUser, clientId: string, input:
 
   const { project } = created;
   await recordAudit({ actorId: user.id, action: "project.handover_create", entityType: "Project", entityId: project._id, summary: `Created project ${project.code} for ${client.clientCode} from ${input.services.length} approved service(s) (${submit ? "submitted" : "draft"})` });
-  if (submit) await announceNomination(user, project, client, created.assignment, "submitted");
+  if (submit) {
+    await announceNomination(user, project, client, created.assignment, "submitted");
+    await announceRequestedDepartments(user, project, client.name);
+  }
   return { projectId: String(project._id), code: project.code, status };
 }
 
@@ -206,7 +215,7 @@ export async function createHandover(user: CurrentUser, clientId: string, input:
 async function announceNomination(user: CurrentUser, project: any, client: any, a: any, kind: "submitted" | "nominated") {
   const link = `/projects/${project._id}`;
   await notify({
-    recipients: [a.primaryPm], actorId: user.id, type: "PROJECT", link, entityType: "Project", entityId: project._id,
+    recipients: [a.primaryPm], actorId: user.id, type: "PROJECT", actionable: true, link, entityType: "Project", entityId: project._id,
     title: "Project handover awaiting your response",
     message: `${user.name} ${kind === "submitted" ? "submitted" : "nominated you for"} ${project.name} (${project.code}) for ${client.name}. Review the scope and accept or reject the assignment.`,
   });
@@ -241,7 +250,7 @@ const toServiceDTO = (s: any, money: boolean): ProjectServiceDTO => ({
 });
 
 /** Handover and confirmed services of a project the viewer can already see. Null handover for legacy projects. */
-export async function loadHandoverView(user: CurrentUser, project: any): Promise<{ handover: HandoverDTO | null; services: ProjectServiceDTO[]; clientRef: { id: string; clientCode: string; name: string } | null }> {
+export async function loadHandoverView(user: CurrentUser, project: any): Promise<{ handover: HandoverDTO | null; services: ProjectServiceDTO[]; departmentRequests: ProjectDepartmentDTO[]; clientRef: { id: string; clientCode: string; name: string } | null }> {
   const [services, rows, client] = await Promise.all([
     ProjectService.find({ project: project._id, isActive: true }).sort({ createdAt: 1 }).lean() as Promise<any[]>,
     PMAssignment.find({ project: project._id }).sort({ sequence: -1 }).populate("primaryPm supportingPms coordinator nominatedBy respondedBy", USER_REF_FIELDS).populate("events.actor", USER_REF_FIELDS).lean() as Promise<any[]>,
@@ -251,12 +260,17 @@ export async function loadHandoverView(user: CurrentUser, project: any): Promise
   const money = seesMoney(user, project, client, current);
   const clientRef = client && (user.role === "SUPER_ADMIN" || user.role === "SALES_EXECUTIVE" || user.role === "PROJECT_MANAGER" || project.clientRef)
     ? { id: String(client._id), clientCode: client.clientCode, name: client.name } : null;
-  if (!current) return { handover: null, services: services.map((s) => toServiceDTO(s, money)), clientRef };
+  const allDepartments = await loadDepartments(user, project, money);
+  // Only the Project Manager, Sales and Admin see every department. A head, leader or team member sees just their own.
+  const seesAllDepartments = ["SUPER_ADMIN", "PROJECT_MANAGER", "SALES_EXECUTIVE"].includes(user.role);
+  const departmentRequests = seesAllDepartments ? allDepartments : allDepartments.filter((d) => d.department.id === user.departmentId || d.head?.user.id === user.id || d.assignees.some((a) => a.id === user.id));
+  if (!current) return { handover: null, services: services.map((s) => toServiceDTO(s, money)), departmentRequests, clientRef };
 
   const nominator = hasPermission(user.role, "project:handover") && canHandOver(user, client ?? {});
   const myPmTurn = current.status === "PENDING" && user.role === "PROJECT_MANAGER" && String(current.primaryPm?._id ?? "") === user.id;
   const handover: HandoverDTO = {
-    assignmentId: String(current._id), status: current.status, sequence: current.sequence,
+    assignmentId: String(current._id), status: current.status,
+    requestStatus: requestStatusOf(project.status, current.status as PmAssignmentStatus, allDepartments.map((d) => ({ review: d.review.status, assigned: d.assigned }))), sequence: current.sequence,
     primaryPm: toUserRef(current.primaryPm), supportingPms: (current.supportingPms ?? []).map(toUserRef).filter(Boolean) as any, coordinator: toUserRef(current.coordinator),
     handoverNotes: current.handoverNotes ?? "", proposedHandoverDate: iso(current.proposedHandoverDate),
     nominatedBy: toUserRef(current.nominatedBy), submittedAt: iso(current.submittedAt), respondedAt: iso(current.respondedAt), respondedBy: toUserRef(current.respondedBy),
@@ -270,7 +284,7 @@ export async function loadHandoverView(user: CurrentUser, project: any): Promise
       revise: !project.isArchived && myPmTurn,
     },
   };
-  return { handover, services: services.map((s) => toServiceDTO(s, money)), clientRef };
+  return { handover, services: services.map((s) => toServiceDTO(s, money)), departmentRequests, clientRef };
 }
 
 export async function getHandover(user: CurrentUser, projectId: string) {
@@ -306,7 +320,7 @@ export async function performHandoverAction(user: CurrentUser, projectId: string
   switch (input.action) {
     case "submit": return submit(user, project, current, client);
     case "nominate": return nominate(user, project, current, client, input.team);
-    case "accept": return accept(user, project, current, client, input.departments);
+    case "accept": return accept(user, project, current, client);
     case "reject": return reject(user, project, current, client, input.reason);
     case "revise": return revise(user, project, current, client, input);
   }
@@ -337,6 +351,7 @@ async function submit(user: CurrentUser, project: any, current: any, client: any
   });
   await recordAudit({ actorId: user.id, action: "project.handover_submit", entityType: "Project", entityId: project._id, summary: `Submitted ${project.code} to the nominated Project Manager` });
   await announceNomination(user, project, client, current, "submitted");
+  await announceRequestedDepartments(user, project, client?.name ?? "A client");
   return { status: t.project };
 }
 
@@ -387,16 +402,14 @@ async function nominate(user: CurrentUser, project: any, current: any, client: a
   return { status: t.project };
 }
 
-async function accept(user: CurrentUser, project: any, current: any, client: any, departmentIds: string[]) {
+async function accept(user: CurrentUser, project: any, current: any, client: any) {
   if (user.role !== "PROJECT_MANAGER" || String(current.primaryPm ?? "") !== user.id) throw forbidden("Only the nominated primary Project Manager can accept this handover");
   const t = nextOrFail("accept", project, current);
-  // The departments the Project Manager picks are the ones that will deliver this work and get told about it.
-  const ids = [...new Set(departmentIds)];
-  const depts: any[] = await Department.find({ _id: { $in: ids.map(oid) } }).select("name status head teamLeaders").lean();
-  if (depts.length !== ids.length) throw unprocessable("A selected department was not found", { departments: "Department not found" });
-  const inactive = depts.find((d) => d.status !== "ACTIVE");
-  if (inactive) throw unprocessable(`${inactive.name} is not active`, { departments: `${inactive.name} is not active` });
   await validateTeam({ primaryPm: user.id, supportingPms: (current.supportingPms ?? []).map(String), coordinator: current.coordinator ? String(current.coordinator) : null }, "team");
+  // Ownership gate: every department that stays on the project needs an active Department Head. Never skipped.
+  const ownership = await departmentOwnership(project._id);
+  const missing = ownership.filter((o) => !o.ok);
+  if (missing.length) throw unprocessable(`Department ownership missing: ${missing.map((m) => `${m.department} (${m.reason})`).join(", ")}. Assign a Department Head to each before approving.`, { departments: missing.map((m) => `${m.department}: ${m.reason}`).join("; ") });
   const extras = [
     ...(current.supportingPms ?? []).map((id: any) => ({ user: id, role: "LEAD" as const })),
     ...(current.coordinator ? [{ user: current.coordinator, role: "MEMBER" as const }] : []),
@@ -409,13 +422,13 @@ async function accept(user: CurrentUser, project: any, current: any, client: any
       { session, returnDocument: "after" }
     );
     if (!a) throw conflict("This handover is no longer waiting for your response");
-    const p = await Project.findOneAndUpdate({ _id: project._id, status: "HANDOVER_PENDING", manager: null }, { $set: { manager: oid(user.id), status: t.project, departments: ids.map(oid) } }, { session, returnDocument: "after" });
+    const p = await Project.findOneAndUpdate({ _id: project._id, status: "HANDOVER_PENDING", manager: null }, { $set: { manager: oid(user.id), status: t.project } }, { session, returnDocument: "after" });
     if (!p) throw conflict("This project already has an owner");
     await handoverHistory(user, project, current, t.project, session);
     // Approval is what onboards the client: a prospect becomes an active client.
     const onboarded = await Client.updateOne({ _id: current.client, status: "PROSPECT" }, { $set: { status: "ACTIVE", updatedBy: oid(user.id) } }, { session });
     if (onboarded.modifiedCount) {
-      await ClientHistory.create([{ client: current.client, actor: oid(user.id), action: "PROJECT_HANDOVER", summary: `Client onboarded: ${user.name} approved ${project.code}`, changes: { status: { from: "PROSPECT", to: "ACTIVE" }, departments: { from: null, to: depts.map((d) => d.name).join(", ") } } }], { session });
+      await ClientHistory.create([{ client: current.client, actor: oid(user.id), action: "PROJECT_HANDOVER", summary: `Client onboarded: ${user.name} approved ${project.code}`, changes: { status: { from: "PROSPECT", to: "ACTIVE" } } }], { session });
     }
 
     await syncManagerMembership(project._id, oid(user.id), user.id, session);
@@ -431,18 +444,11 @@ async function accept(user: CurrentUser, project: any, current: any, client: any
   await recordAudit({ actorId: user.id, action: "project.handover_accept", entityType: "Project", entityId: project._id, summary: `${user.name} accepted the handover of ${project.code} and became its manager` });
   const link = `/projects/${project._id}`;
   const extraUsers = extras.map((e) => e.user);
-  await notify({ recipients: [current.nominatedBy, client?.salesOwner, ...(await adminIds())], actorId: user.id, type: "PROJECT", link, entityType: "Project", entityId: project._id, title: "Handover approved, client onboarded", message: `${user.name} approved ${project.name} (${project.code}). ${client?.name ?? "The client"} is now onboarded and ${depts.map((d) => d.name).join(", ")} ${depts.length === 1 ? "has" : "have"} been notified.` });
-  await notify({ recipients: extraUsers, actorId: user.id, type: "PROJECT", link, entityType: "Project", entityId: project._id, title: "Added to a project", message: `${user.name} accepted ${project.name} (${project.code}). You are on its management team.` });
-  // Only the departments the Project Manager selected hear about it: their head and team leaders.
-  const services: any[] = await ProjectService.find({ project: project._id, isActive: true }).select("serviceType deliverables").lean();
-  const work = services.map((s) => `${SERVICE_SHORT_LABELS[s.serviceType as ServiceType]}${s.deliverables?.length ? ` (${s.deliverables.map((d: any) => `${d.quantity} ${d.type}`).join(", ")})` : ""}`).join("; ");
-  for (const d of depts) {
-    await notify({
-      recipients: [d.head, ...(d.teamLeaders ?? [])], actorId: user.id, type: "PROJECT", link, entityType: "Project", entityId: project._id,
-      title: `New client onboarded for ${d.name}`,
-      message: `${client?.name ?? "A client"} · ${project.name} (${project.code}) was approved by ${user.name}. Work: ${work || "see the project"}.`,
-    });
+  await notify({ recipients: [current.nominatedBy, client?.salesOwner, ...(await adminIds())], actorId: user.id, type: "PROJECT", link, entityType: "Project", entityId: project._id, title: "Request verified, client onboarded", message: `${user.name} verified ${project.name} (${project.code}). ${client?.name ?? "The client"} is now onboarded. Departments are reviewed and assigned next.` });
+  for (const o of ownership) {
+    await notify({ recipients: [o.headId], actorId: user.id, type: "PROJECT", actionable: true, link, entityType: "Project", entityId: project._id, title: `New Project Assigned: ${project.name}`, message: `You are the ${o.department} Department Head for ${client?.name ?? "this client"} (${project.code}). Please review the requirements and create your department work plan.` });
   }
+  await notify({ recipients: extraUsers, actorId: user.id, type: "PROJECT", link, entityType: "Project", entityId: project._id, title: "Added to a project", message: `${user.name} accepted ${project.name} (${project.code}). You are on its management team.` });
   return { status: t.project };
 }
 

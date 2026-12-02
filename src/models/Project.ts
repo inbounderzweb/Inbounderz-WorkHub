@@ -39,6 +39,16 @@ const ProjectSchema = new Schema(
     archivedAt: { type: Date, default: null },
     archivedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    /** Instructions the Project Manager wrote for one department when creating the project. Shown only to that department. */
+    departmentMessages: {
+      type: [new Schema({
+        department: { type: Schema.Types.ObjectId, ref: "Department", required: true },
+        message: { type: String, trim: true, required: true, maxlength: 1000 },
+        by: { type: Schema.Types.ObjectId, ref: "User", default: null },
+        at: { type: Date, default: Date.now },
+      }, { _id: false })],
+      default: [],
+    },
   },
   { timestamps: true }
 );

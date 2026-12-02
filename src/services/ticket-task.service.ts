@@ -3,7 +3,7 @@ import type { CurrentUser } from "@/lib/auth/current-user";
 import { notFound, unprocessable } from "@/lib/api";
 import { Project, Task, TaskActivity } from "@/models";
 import type { TicketProjectOptionDTO, TicketTaskOptionDTO } from "@/types/dto";
-import { accessContext, canViewProject, projectVisibilityFilter } from "./access";
+import { accessContext, canViewProject, canViewTask, projectVisibilityFilter } from "./access";
 import { refreshProjectProgress } from "./progress.service";
 import { oid } from "./scope";
 import { generateTaskNumber } from "./task.service";
@@ -45,7 +45,14 @@ export async function resolveWorkLink(user: CurrentUser, projectId?: string | nu
   let project = projectId || null;
   if (taskId) {
     const task: any = await Task.findById(taskId).select("project status").lean();
-    if (!task || !task.project) throw unprocessable("Task not found", { task: "Choose a task from the list" });
+    if (!task) throw unprocessable("Task not found", { task: "Choose a task from the list" });
+    // A task sent to a department from a client requirement has no project; its people may still raise tickets from it.
+    if (!task.project) {
+      const full: any = await Task.findById(taskId).lean();
+      if (!canViewTask(await accessContext(user), full)) throw unprocessable("Task not found", { task: "Choose a task from the list" });
+      if (["COMPLETED", "CANCELLED"].includes(task.status)) throw unprocessable("That task is already closed", { task: "Choose an open task" });
+      return { project: null, task: String(taskId) };
+    }
     if (project && task.project.toString() !== project) throw unprocessable("That task belongs to a different project", { task: "Choose a task in the selected project" });
     if (["COMPLETED", "CANCELLED"].includes(task.status)) throw unprocessable("That task is already closed", { task: "Choose an open task" });
     project = task.project.toString();

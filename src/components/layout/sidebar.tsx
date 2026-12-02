@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import useSWR from "swr";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
@@ -17,7 +18,9 @@ export function SidebarNav({ collapsed = false, onNavigate }: { collapsed?: bool
   const pathname = usePathname();
   const user = useCurrentUser();
   // Items waiting on this user, per nav href. Refreshes every minute and when the tab regains focus.
-  const { data: counts } = useSWR<Record<string, number>>("/api/nav-counts", fetcher, { refreshInterval: 60_000, revalidateOnFocus: true });
+  const { data: counts, mutate: refreshCounts } = useSWR<Record<string, number>>("/api/nav-counts", fetcher, { refreshInterval: 60_000, revalidateOnFocus: true });
+  // Opening a ticket, task or project marks it seen; recount shortly after the page loads so the badge drops.
+  useEffect(() => { const t = setTimeout(() => void refreshCounts(), 1500); return () => clearTimeout(t); }, [pathname, refreshCounts]);
 
   return (
     <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4 scrollbar-thin" aria-label="Main">

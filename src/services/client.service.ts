@@ -8,7 +8,7 @@ import { withTransaction } from "@/lib/transaction";
 import { notify } from "@/lib/notify";
 import { getRoleByKey } from "@/lib/roles";
 import { hasPermission } from "@/lib/permissions";
-import { CLIENT_NAME_SIMILARITY_THRESHOLD, type ClientHistoryAction, type ClientStatus } from "@/lib/constants";
+import { CLIENT_NAME_SIMILARITY_THRESHOLD, type ClientHistoryAction, type ClientStatus, type ProjectStatus } from "@/lib/constants";
 import { validateGstin, GST_STATE_NAMES } from "@/lib/gst";
 import {
   classifyDuplicate,
@@ -39,6 +39,7 @@ import { auditRequirementSync, insertRequirements, prepareNewRequirements, syncR
 import { loadVisible, POPULATE_PEOPLE, requireFull, touch } from "./client-core";
 import { clientRights, clientVisibilityFilter, roleViewLevel, type ClientRights } from "./client-access";
 import { iso, toUserRef, USER_REF_FIELDS } from "./mappers";
+import { clientDepartmentGaps } from "./client-department.service";
 import { oid, type Filter } from "./scope";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -64,7 +65,14 @@ const addr = (a: any) => ({
 });
 
 /** Builds the DTO a viewer is allowed to see. Restricted keys are absent, not blank, for lower levels. */
-function toClientDTO(c: any, rights: ClientRights, extra: { projectCount?: number } = {}): ClientDTO {
+/** Status of each client's most recent project. */
+async function latestProjectStatuses(ids: Types.ObjectId[]): Promise<Map<string, ProjectStatus>> {
+  if (!ids.length) return new Map();
+  const rows = await Project.aggregate([{ $match: { clientRef: { $in: ids } } }, { $sort: { createdAt: -1 } }, { $group: { _id: "$clientRef", status: { $first: "$status" } } }]);
+  return new Map(rows.map((r: any) => [String(r._id), r.status as ProjectStatus]));
+}
+
+function toClientDTO(c: any, rights: ClientRights, extra: { projectCount?: number; latestProjectStatus?: ProjectStatus | null } = {}): ClientDTO {
   const base: ClientDTO = {
     id: c._id.toString(),
     clientCode: c.clientCode,
@@ -91,9 +99,10 @@ function toClientDTO(c: any, rights: ClientRights, extra: { projectCount?: numbe
     alternatePhone: c.alternatePhone ?? "",
     alternateContact: { name: c.alternateContact?.name ?? "", email: c.alternateContact?.email ?? "", phone: c.alternateContact?.phone ?? "" },
     businessAddress: addr(c.businessAddress),
-    billingSameAsBusiness: c.billingSameAsBusiness ?? true,
-    billingAddress: addr(c.billingAddress),
-    gst: { gstin, legalName: c.gst?.legalName ?? "", stateCode: c.gst?.stateCode ?? "", stateName: GST_STATE_NAMES[c.gst?.stateCode ?? ""] ?? "" },
+    // Billing and tax stay hidden from a department head who was only named on the client's work.
+    billingSameAsBusiness: rights.hideBilling ? true : c.billingSameAsBusiness ?? true,
+    billingAddress: addr(rights.hideBilling ? undefined : c.billingAddress),
+    gst: rights.hideBilling ? { gstin: "", legalName: "", stateCode: "", stateName: "" } : { gstin, legalName: c.gst?.legalName ?? "", stateCode: c.gst?.stateCode ?? "", stateName: GST_STATE_NAMES[c.gst?.stateCode ?? ""] ?? "" },
     defaultCurrency: c.defaultCurrency,
     notes: c.notes ?? "",
     createdBy: toUserRef(c.createdBy),
@@ -102,6 +111,7 @@ function toClientDTO(c: any, rights: ClientRights, extra: { projectCount?: numbe
     updatedAt: iso(c.updatedAt)!,
     migratedFromProjects: !!c.migration?.source,
     ...(extra.projectCount !== undefined ? { projectCount: extra.projectCount } : {}),
+    ...(extra.latestProjectStatus !== undefined ? { latestProjectStatus: extra.latestProjectStatus } : {}),
   };
 }
 
@@ -341,7 +351,8 @@ export async function createClient(user: CurrentUser, input: CreateInput): Promi
     notes: input.notes,
     salesOwner: owner,
     projectManager,
-    status: (input.status ?? "PROSPECT") as ClientStatus,
+    // Only a Project Manager or Admin approves a client, so everyone else always creates a prospect.
+    status: ((input.status === "ACTIVE" && !["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role) ? "PROSPECT" : input.status) ?? "PROSPECT") as ClientStatus,
     ...derived(input),
     ...(key ? { dedupeKey: key } : {}),
     createdBy: oid(user.id),
@@ -397,7 +408,8 @@ export async function createClient(user: CurrentUser, input: CreateInput): Promi
 export async function getClient(user: CurrentUser, id: string): Promise<ClientDTO> {
   const { client, rights } = await loadVisible(user, id);
   const projectCount = rights.level === "FULL" ? await Project.countDocuments({ clientRef: client._id }) : undefined;
-  return toClientDTO(client, rights, { projectCount });
+  const latestProjectStatus = rights.level === "FULL" ? (await latestProjectStatuses([client._id])).get(String(client._id)) ?? null : undefined;
+  return toClientDTO(client, rights, { projectCount, latestProjectStatus });
 }
 
 export async function listClients(user: CurrentUser, query: z.output<typeof clientListQuerySchema>): Promise<Paginated<ClientDTO>> {
@@ -424,7 +436,8 @@ export async function listClients(user: CurrentUser, query: z.output<typeof clie
     const agg = await Project.aggregate([{ $match: { clientRef: { $in: rows.map((r) => r._id) } } }, { $group: { _id: "$clientRef", n: { $sum: 1 } } }]);
     counts = new Map(agg.map((a) => [a._id.toString(), a.n]));
   }
-  const items = rows.map((r: any) => toClientDTO(r, clientRights(user, r), level === "FULL" ? { projectCount: counts.get(r._id.toString()) ?? 0 } : {}));
+  const latest = level === "FULL" ? await latestProjectStatuses(rows.map((r: any) => r._id)) : new Map<string, ProjectStatus>();
+  const items = rows.map((r: any) => toClientDTO(r, clientRights(user, r), level === "FULL" ? { projectCount: counts.get(r._id.toString()) ?? 0, latestProjectStatus: latest.get(r._id.toString()) ?? null } : {}));
   return paginate(items, total, query.page, query.pageSize);
 }
 
@@ -447,6 +460,12 @@ export async function updateClient(user: CurrentUser, id: string, input: UpdateI
   if (input.status !== undefined && input.status !== client.status) {
     if (!rights.changeStatus) throw forbidden("You cannot change this client's status");
     if ((input.status === "ARCHIVED" || client.status === "ARCHIVED") && !rights.archive) throw forbidden("Only an Admin can archive or restore a client");
+    // Approving a prospect needs an owner for every department the client's work involves.
+    if (input.status === "ACTIVE" && client.status === "PROSPECT") {
+      if (!["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role)) throw forbidden("Only a Project Manager or Admin can approve a client");
+      const gaps = await clientDepartmentGaps(client._id);
+      if (gaps.length) throw unprocessable(`Department ownership missing: ${gaps.map((g) => `${g.department} (${g.reason})`).join(", ")}. Assign a person to each before approving.`, { status: gaps.map((g) => `${g.department}: ${g.reason}`).join("; ") });
+    }
   }
   if (input.requirements !== undefined && !rights.editRestricted) throw forbidden("Only the Sales owner or an Admin can change requirements");
   if (input.requirements !== undefined && client.status === "ARCHIVED") throw unprocessable("Reactivate this client before changing requirements.");
@@ -535,6 +554,10 @@ export async function updateClient(user: CurrentUser, id: string, input: UpdateI
   if (policy.overridden) await recordAudit({ actorId: user.id, action: "client.duplicate_override", entityType: "Client", entityId: client._id, summary: `Duplicate block overridden for ${client.clientCode}: ${input.duplicateOverrideReason.slice(0, 200)}` });
   if (pmChanged) {
     await notify({ recipients: [next.projectManager], actorId: user.id, type: "CLIENT", title: "New client onboarding request", message: `${user.name} asked you to review ${client.name} (${client.clientCode}).`, link: `/clients/${client._id}`, entityType: "Client", entityId: client._id });
+  }
+  // The Sales owner is told as soon as their onboarding request is approved.
+  if (changes.status && client.status === "PROSPECT" && next.status === "ACTIVE") {
+    await notify({ recipients: [client.salesOwner?._id ?? client.salesOwner], actorId: user.id, type: "CLIENT", title: "Client onboarding approved", message: `${user.name} approved ${client.name} (${client.clientCode}). The client is now active and ready for projects.`, link: `/clients/${client._id}`, entityType: "Client", entityId: client._id });
   }
   if (ownerChange) {
     await notify({ recipients: [ownerChange.to?._id, ownerChange.from?._id], actorId: user.id, type: "CLIENT", title: "Client ownership changed", message: `${client.name} (${client.clientCode}) is now owned by ${ownerChange.to?.name ?? "nobody"}.`, link: `/clients/${client._id}`, entityType: "Client", entityId: client._id });

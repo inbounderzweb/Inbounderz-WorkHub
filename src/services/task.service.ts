@@ -25,7 +25,7 @@ import type {
   updateTaskSchema,
   workApprovalSchema,
 } from "@/lib/validations/task";
-import { Department, Milestone, nextSequence, Project, ProjectMember, Task, TaskActivity, TaskComment, User } from "@/models";
+import { Department, Milestone, nextSequence, Project, ProjectDepartment, ProjectMember, Task, TaskActivity, TaskComment, User } from "@/models";
 import type { TASK_ACTIVITY_ACTIONS } from "@/models/TaskActivity";
 
 type ActivityAction = (typeof TASK_ACTIVITY_ACTIONS)[number];
@@ -46,6 +46,7 @@ import {
 import { listAttachments } from "./attachment.service";
 import { DEPT_REF_FIELDS, iso, isOverdue, toDepartmentRef, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { refreshProjectProgress } from "./progress.service";
+import { markSeen } from "./seen.service";
 import { oid, type Filter } from "./scope";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -237,6 +238,13 @@ async function activity(task: { _id: Types.ObjectId; project?: Types.ObjectId | 
 }
 
 /** People who should review a task, per its approval mode. */
+/** The project-level Department Head for the task's department, when the Project Manager named one. */
+async function projectHeadFor(task: any): Promise<string[]> {
+  if (!task.project || !task.department) return [];
+  const row: any = await ProjectDepartment.findOne({ project: task.project, department: task.department }).select("head").lean();
+  return row?.head ? [s(row.head)] : [];
+}
+
 async function reviewersFor(task: any): Promise<string[]> {
   const project = task.project ? await Project.findById(task.project).select("manager").lean() : null;
   const managers = await ProjectMember.find({ project: task.project, projectRole: "MANAGER", isActive: true }).select("user").lean();
@@ -244,13 +252,13 @@ async function reviewersFor(task: any): Promise<string[]> {
   if (task.approvalMode === "PROJECT_MANAGER") return pm.filter((x) => x !== s(task.owner));
   const dept = task.department ? await Department.findById(task.department).select("head teamLeaders").lean() : null;
   const leads = uniq([s(dept?.head), ...(dept?.teamLeaders ?? []).map(String)].filter(Boolean)).filter((x) => x !== s(task.owner));
-  return uniq([...leads, ...pm]).filter((x) => x !== s(task.owner));
+  return uniq([...(await projectHeadFor(task)), ...leads, ...pm]).filter((x) => x !== s(task.owner));
 }
 
 async function supervisorsFor(task: any): Promise<string[]> {
   const project = task.project ? await Project.findById(task.project).select("manager").lean() : null;
   const dept = task.department ? await Department.findById(task.department).select("head teamLeaders").lean() : null;
-  return uniq([s(project?.manager), s(dept?.head), ...(dept?.teamLeaders ?? []).map(String)].filter(Boolean));
+  return uniq([s(project?.manager), s(dept?.head), ...(await projectHeadFor(task)), ...(dept?.teamLeaders ?? []).map(String)].filter(Boolean));
 }
 
 /* ------------------------------------------------------------------ */
@@ -321,7 +329,29 @@ async function listExtras(rows: any[]) {
 /* Queries                                                             */
 /* ------------------------------------------------------------------ */
 
+let lastTaskSweep = 0;
+/**
+ * "Due within 24 hours" reminder to the owner and the department's leads, once per task. There is no scheduler,
+ * so it runs opportunistically (at most every 10 minutes) when tasks are listed.
+ */
+export async function sweepTaskDeadlines(): Promise<void> {
+  if (Date.now() - lastTaskSweep < 10 * 60_000) return;
+  lastTaskSweep = Date.now();
+  try {
+    const soon = await Task.find({ dueSoonNotified: { $ne: true }, status: { $nin: CLOSED_TASK_STATUSES }, owner: { $ne: null }, dueDate: { $gte: new Date(), $lte: new Date(Date.now() + 86_400_000) } }).limit(200).lean();
+    for (const t of soon) {
+      const claim = await Task.updateOne({ _id: t._id, dueSoonNotified: { $ne: true } }, { $set: { dueSoonNotified: true } });
+      if (!claim.modifiedCount) continue;
+      const dept: any = t.department ? await Department.findById(t.department).select("head").lean() : null;
+      await notify({ recipients: [t.owner, dept?.head, ...(await projectHeadFor(t))], type: "TASK", actionable: true, title: "Task due within 24 hours", message: `${t.taskNumber} · ${t.title}`, link: `/tasks/${t._id}`, entityType: "Task", entityId: t._id });
+    }
+  } catch (err) {
+    console.error("[tasks] deadline sweep failed", err);
+  }
+}
+
 export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Paginated<TaskListItemDTO>> {
+  void sweepTaskDeadlines();
   if (!hasPermission(user.role, "task:read")) throw forbidden();
   const ctx = await accessContext(user);
   const self = oid(user.id);
@@ -379,6 +409,7 @@ export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Pa
 
 export async function getTask(user: CurrentUser, id: string): Promise<TaskDetailDTO> {
   const { ctx, task, project } = await loadTaskForUser(user, id);
+  markSeen(user.id, "task", task._id);
   const t: any = await Task.findById(task._id)
     .populate("project", "name code isArchived")
     .populate("department", DEPT_REF_FIELDS)
@@ -600,6 +631,7 @@ export async function createTask(user: CurrentUser, input: CreateInput): Promise
       recipients: [owner._id],
       actorId: user.id,
       type: "TASK",
+      actionable: true,
       title: "New task assigned to you",
       message: `${task.taskNumber} · ${task.title} (${project.name})`,
       link: `/tasks/${task._id}`,
@@ -781,6 +813,7 @@ export async function assignTask(user: CurrentUser, id: string, input: z.output<
     recipients: [newOwner._id],
     actorId: user.id,
     type: "TASK",
+    actionable: true,
     title: "Task assigned to you",
     message: `${task.taskNumber} · ${task.title} (${project.name})`,
     link: `/tasks/${task._id}`,
@@ -901,6 +934,11 @@ export async function changeTaskStatus(user: CurrentUser, id: string, status: Ta
       entityId: task._id,
     });
   }
+  // The Project Manager follows every status change on their project's tasks (informational).
+  if (status !== "IN_REVIEW") {
+    await notify({ recipients: await projectManagersFor(task.project!), actorId: user.id, type: "TASK", title: `Task moved to ${humanize(status)}`, message: `${task.taskNumber} · ${task.title}`, link: `/tasks/${task._id}`, entityType: "Task", entityId: task._id });
+  }
+  if (status === "COMPLETED") await (await import("./work-plan.service")).onTaskCompleted(task._id, user.id);
   await refreshProjectProgress(task.project);
 }
 
@@ -933,6 +971,9 @@ export async function reviewTask(user: CurrentUser, id: string, decision: "APPRO
     );
     if (comment) await TaskComment.create({ task: task._id, author: oid(user.id), body: comment, kind: "REVIEW" });
     await activity(task, user.id, "APPROVED", `Approved and completed${comment ? `: ${comment}` : ""}`, "IN_REVIEW", "COMPLETED");
+    // Verified: the Project Manager and the department head follow it, and a finished work plan is announced once.
+    await notify({ recipients: await supervisorsFor(task), actorId: user.id, type: "REVIEW", title: "Task verified", message: `${task.taskNumber} · ${task.title} was verified.`, link: `/tasks/${task._id}`, entityType: "Task", entityId: task._id });
+    await (await import("./work-plan.service")).onTaskCompleted(task._id, user.id);
     await notify({
       recipients: [task.owner, ...(task.collaborators ?? [])],
       actorId: user.id,

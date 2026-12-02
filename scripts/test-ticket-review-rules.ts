@@ -1,6 +1,6 @@
 /** Pure unit checks for the reviewer routing rules. No app, database or network needed. */
 import assert from "node:assert/strict";
-import { canReviewDeliverable, isReviewOverdue, reviewRoutedTo, reviewerProblem, reviewAlreadyStarted, REVIEWER_CHANGE_STATUSES } from "../src/lib/ticket-review";
+import { pendingReviewers, canReviewDeliverable, isReviewOverdue, reviewRoutedTo, reviewerProblem, reviewAlreadyStarted, REVIEWER_CHANGE_STATUSES } from "../src/lib/ticket-review";
 import { REVIEW_OVERDUE_HOURS } from "../src/lib/constants";
 
 let n = 0;
@@ -45,5 +45,13 @@ t("overdue only when pending beyond the threshold", () => {
   assert.equal(isReviewOverdue({ reviewStatus: "PENDING", submittedAt: ago(1) }, now), false);
   assert.equal(isReviewOverdue({ reviewStatus: "APPROVED", submittedAt: ago(500) }, now), false);
   assert.equal(isReviewOverdue({ reviewStatus: "PENDING", submittedAt: null }, now), false);
+});
+t("every co-reviewer can review until they approve; the ticket needs all of them", () => {
+  const multi = { ...base, coReviewers: ["rev2", "rev3"], reviewApprovals: ["rev"] };
+  assert.deepEqual(pendingReviewers(multi), ["rev2", "rev3"]);
+  assert.equal(canReviewDeliverable({ userId: "rev2", isAdmin: false, ticket: multi }), true);
+  assert.equal(canReviewDeliverable({ userId: "rev", isAdmin: false, ticket: multi }), false);
+  assert.equal(canReviewDeliverable({ userId: "worker", isAdmin: false, ticket: multi }), false);
+  assert.deepEqual(pendingReviewers({ ...multi, reviewApprovals: ["rev", "rev2", "rev3"] }), []);
 });
 console.log(`\n${n} checks passed`);

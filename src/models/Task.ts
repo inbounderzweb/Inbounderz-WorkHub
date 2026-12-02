@@ -53,6 +53,8 @@ const TaskSchema = new Schema(
     startDate: { type: Date, default: null },
     dueDate: { type: Date, default: null },
     completedAt: { type: Date, default: null },
+    /** Set once the "due within 24 hours" reminder went out, so it is sent a single time. */
+    dueSoonNotified: { type: Boolean, default: false },
 
     // Review / approval
     /** Approval of a work request before work starts, separate from completion review. */

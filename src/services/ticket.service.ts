@@ -14,7 +14,7 @@ import {
   type TicketStatus,
 } from "@/lib/constants";
 import { Department, nextSequence, Ticket, TicketActivity, User } from "@/models";
-import { canReviewDeliverable, isReviewOverdue, reviewAlreadyStarted, reviewRoutedTo, reviewerProblem } from "@/lib/ticket-review";
+import { canReviewDeliverable, pendingReviewers, requiredReviewers, isReviewOverdue, reviewAlreadyStarted, reviewRoutedTo, reviewerProblem } from "@/lib/ticket-review";
 import {
   applyProgress,
   applyVerification,
@@ -40,6 +40,7 @@ import { accumulateLoads, finalizeLoad, loadSettings, periodCapacity } from "./w
 import { cancelAutoTicketTask, ensureTicketTask, resolveWorkLink } from "./ticket-task.service";
 import { appendToQueue, ensureRanked, queuePositions, reorderAuthority } from "./ticket-queue.service";
 import { iso, toDepartmentRef, toUserRef, DEPT_REF_FIELDS, USER_REF_FIELDS } from "./mappers";
+import { markSeen } from "./seen.service";
 import { oid, type Filter } from "./scope";
 import { headedTicketDepartmentIds, ticketCan, ticketDepartments, ticketRights, ticketTriageFilter, triageDepartmentIds, triageRecipients } from "./ticket-access";
 import { hasPermission } from "@/lib/permissions";
@@ -259,7 +260,7 @@ export async function getWorkload(user: CurrentUser, departmentId: string, ticke
     (dept.projectManagers ?? []).some((p) => p.toString() === user.id);
   let suggested: string | null = null;
   if (ticketId) {
-    const t = await Ticket.findById(ticketId).select("status createdBy assignee suggestedEmployee targetDepartment additionalDepartments requestingDepartment projectManager assignedReviewer").lean();
+    const t = await Ticket.findById(ticketId).select("status createdBy assignee suggestedEmployee targetDepartment additionalDepartments requestingDepartment projectManager assignedReviewer coReviewers reviewApprovals").lean();
     if (t && ticketDepartments(t).includes(departmentId)) {
       const rights = await ticketRights(user, t);
       if (rights.triager && t.status !== "DRAFT") allowed = true;
@@ -355,6 +356,31 @@ async function planReviewer(ticket: any, requested: string | null | undefined, a
   };
 }
 
+type CoPlan = { set: Record<string, unknown>; added: string[] };
+
+/** Validates the extra reviewers (active, not the assignee, not the main reviewer) and resets approvals for the new panel. */
+async function planCoReviewers(ticket: any, requested: string[] | undefined, primaryId: string, assigneeId: unknown): Promise<CoPlan | null> {
+  if (requested === undefined) return null;
+  const ids = [...new Set(requested)].filter((id) => id !== primaryId);
+  for (const id of ids) await resolveReviewer(ticket, id, assigneeId);
+  const before = new Set((ticket.coReviewers ?? []).map(s));
+  return { set: { coReviewers: ids.map(oid), reviewApprovals: [] }, added: ids.filter((id) => !before.has(id)) };
+}
+
+async function announceCo(ticket: any, co: CoPlan | null, actorId: string, reviewPending: boolean) {
+  if (!co?.added.length) return;
+  await notify({
+    recipients: co.added,
+    actorId,
+    type: "TICKET",
+    title: "You were assigned as reviewer",
+    message: `${ticket.ticketNumber} · ${ticket.title}${reviewPending ? " (work is waiting for your review)" : ""}`,
+    link: link(ticket._id),
+    entityType: "Ticket",
+    entityId: ticket._id,
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Review queue                                                        */
 /* ------------------------------------------------------------------ */
@@ -369,7 +395,7 @@ export async function listReviews(user: CurrentUser, query: ReviewQueueQuery): P
   const admin = user.role === "SUPER_ADMIN";
   const and: Filter[] = [{ reviewStatus: { $in: ["PENDING", "CHANGES_REQUESTED", "APPROVED"] } }, { status: { $ne: "DRAFT" } }];
   if (!admin) {
-    const visible: Filter[] = [{ assignedReviewer: me }, { assignedReviewer: null, createdBy: me }];
+    const visible: Filter[] = [{ assignedReviewer: me }, { coReviewers: me }, { assignedReviewer: null, createdBy: me }];
     if (hasPermission(user.role, "ticket:manage")) visible.push(await ticketTriageFilter(user));
     and.push({ $or: visible });
   }
@@ -429,6 +455,7 @@ const POPULATE = (q: any) =>
     .populate("project", "name code")
     .populate("task", "taskNumber title")
     .populate("assignedReviewer", USER_REF_FIELDS)
+    .populate("coReviewers", USER_REF_FIELDS)
     .populate("assignee", USER_REF_FIELDS);
 
 function toDTO(t: any): TicketDTO {
@@ -447,6 +474,8 @@ function toDTO(t: any): TicketDTO {
     project: t.project?._id ? { id: t.project._id.toString(), code: t.project.code, name: t.project.name } : null,
     task: t.task?._id ? { id: t.task._id.toString(), taskNumber: t.task.taskNumber, title: t.task.title, autoCreated: !!t.taskAutoCreated } : null,
     assignedReviewer: toUserRef(t.assignedReviewer),
+    coReviewers: (t.coReviewers ?? []).map(toUserRef).filter(Boolean) as NonNullable<ReturnType<typeof toUserRef>>[],
+    reviewApprovals: (t.reviewApprovals ?? []).map((x: any) => (x._id ?? x).toString()),
     reviewStatus: (t.reviewStatus ?? "NONE") as TicketDTO["reviewStatus"],
     assignee: toUserRef(t.assignee),
     queuePosition: null,
@@ -471,6 +500,7 @@ async function load(user: CurrentUser, id: string) {
 
 export async function getTicket(user: CurrentUser, id: string): Promise<TicketDetailDTO> {
   const { ticket, rights, can } = await load(user, id);
+  markSeen(user.id, "ticket", ticket._id);
   const t: any = await POPULATE(Ticket.findById(ticket._id))
     .populate("suggestedEmployee", USER_REF_FIELDS)
     .populate("approvedBy", USER_REF_FIELDS)
@@ -820,9 +850,11 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       need(can.approve);
       const assignee = input.assignee ? await resolveAssignee(ticketDepartments(ticket), input.assignee, input.overrideCapacity) : null;
       const plan = await planReviewer(ticket, input.reviewer, assignee?.id ?? ticket.assignee, user.id, "Initial assignment");
+      const co = await planCoReviewers(ticket, input.coReviewers, plan?.reviewer.id ?? s(ticket.assignedReviewer), assignee?.id ?? ticket.assignee);
       const now = new Date();
       const common = {
         ...(plan?.set ?? {}),
+        ...(co?.set ?? {}),
         approvedBy: oid(user.id),
         approvedAt: now,
         reviewedBy: oid(user.id),
@@ -840,6 +872,7 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       );
       await log(base, user.id, "APPROVED", { fromStatus: from, toStatus: "APPROVED", message: input.message });
       if (plan) await announceReviewer(base, ticket, plan, user.id, "Initial assignment", false);
+      await announceCo(ticket, co, user.id, false);
       if (assignee) {
         await appendToQueue(ticket._id, assignee.id);
         await log(base, user.id, "ASSIGNED", { fromStatus: "APPROVED", toStatus: "ASSIGNED", to: assignee.name, message: input.message });
@@ -869,18 +902,21 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       need(can.assign);
       const assignee = await resolveAssignee(ticketDepartments(ticket), input.assignee, input.overrideCapacity);
       const plan = await planReviewer(ticket, input.reviewer, assignee.id, user.id, "Assigned with the ticket");
+      const co = await planCoReviewers(ticket, input.coReviewers, plan?.reviewer.id ?? s(ticket.assignedReviewer), assignee.id);
       await move(ticket, ["UNASSIGNED"], {
         status: "ASSIGNED",
         assignee: oid(assignee.id),
         assignedBy: oid(user.id),
         assignedAt: new Date(),
         ...(plan?.set ?? {}),
+        ...(co?.set ?? {}),
         ...(input.estimatedHours !== undefined ? { estimatedHours: input.estimatedHours } : {}),
         ...(input.expectedCompletion !== undefined ? { expectedCompletion: toDate(input.expectedCompletion) } : {}),
       }, plan?.push);
       await appendToQueue(ticket._id, assignee.id);
       await log(base, user.id, "ASSIGNED", { fromStatus: from, toStatus: "ASSIGNED", to: assignee.name, message: input.message });
       if (plan) await announceReviewer(base, ticket, plan, user.id, "Assigned with the ticket", false);
+      await announceCo(ticket, co, user.id, false);
       await note({ recipients: [assignee.id], title: "New ticket assigned to you", message: `${ticket.ticketNumber} · ${ticket.title}` });
       await note({ recipients: [ticket.createdBy], title: "Ticket assigned", message: `${ticket.ticketNumber} is now assigned to ${assignee.name}.` });
       return;
@@ -892,6 +928,7 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       const previous = ticket.assignee ? await User.findById(ticket.assignee).select("name").lean() : null;
       const assignee = await resolveAssignee(ticketDepartments(ticket), input.assignee, input.overrideCapacity);
       const plan = await planReviewer(ticket, input.reviewer, assignee.id, user.id, input.message);
+      const co = await planCoReviewers(ticket, input.coReviewers, plan?.reviewer.id ?? s(ticket.assignedReviewer), assignee.id);
       const tm = timerStop(ticket, "AUTO", "Ticket reassigned");
       await move(ticket, ["ASSIGNED", "IN_PROGRESS", "ON_HOLD"], {
         ...tm.set,
@@ -901,11 +938,13 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
         assignedAt: new Date(),
         startedAt: null,
         ...(plan?.set ?? {}),
+        ...(co?.set ?? {}),
         ...(input.estimatedHours !== undefined ? { estimatedHours: input.estimatedHours } : {}),
         ...(input.expectedCompletion !== undefined ? { expectedCompletion: toDate(input.expectedCompletion) } : {}),
       }, plan?.push || tm.push.timeLog ? { ...(plan?.push ?? {}), ...tm.push } : undefined);
       await appendToQueue(ticket._id, assignee.id);
       if (plan) await announceReviewer(base, ticket, plan, user.id, input.message, false);
+      await announceCo(ticket, co, user.id, false);
       await log(base, user.id, "REASSIGNED", { fromStatus: from, toStatus: "ASSIGNED", from: previous?.name ?? null, to: assignee.name, message: input.message });
       await note({ recipients: [assignee.id], title: "Ticket reassigned to you", message: `${ticket.ticketNumber} · ${ticket.title}` });
       await note({ recipients: [ticket.assignee], title: "Ticket reassigned", message: `${ticket.ticketNumber} is no longer assigned to you.` });
@@ -915,15 +954,18 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
 
     case "set_reviewer": {
       need(can.setReviewer, "Only the ticket's Project Manager or a Super Admin can assign or change the reviewer");
-      if (input.reviewer === s(ticket.assignedReviewer)) throw unprocessable("That person is already the reviewer", { reviewer: "Pick a different reviewer" });
+      const primaryChanged = input.reviewer !== s(ticket.assignedReviewer);
       const inReview = reviewAlreadyStarted(from);
-      // Changing the reviewer while work is awaiting review must be deliberate and explained.
-      if (inReview && !input.message) throw unprocessable("Explain why the reviewer is being changed", { message: "A reason is required while the review is in progress" });
+      // Changing the reviewers while work is awaiting review must be deliberate and explained.
+      if (inReview && !input.message) throw unprocessable("Explain why the reviewers are being changed", { message: "A reason is required while the review is in progress" });
       const plan = await planReviewer(ticket, input.reviewer, ticket.assignee, user.id, input.message);
-      if (!plan) return;
+      const co = await planCoReviewers(ticket, input.coReviewers, input.reviewer, ticket.assignee);
+      if (!plan && !co) throw unprocessable("That person is already the reviewer", { reviewer: "Pick a different reviewer" });
+      void primaryChanged;
       // The compare-and-set also guards against the previous reviewer acting at the same moment.
-      await move(ticket, [from], plan.set, plan.push);
-      await announceReviewer(base, ticket, plan, user.id, input.message, inReview);
+      await move(ticket, [from], { ...(plan?.set ?? {}), ...(co?.set ?? (plan ? { reviewApprovals: [] } : {})) }, plan?.push);
+      if (plan) await announceReviewer(base, ticket, plan, user.id, input.message, inReview);
+      await announceCo(ticket, co, user.id, inReview);
       return;
     }
 
@@ -1033,10 +1075,10 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       need(can.submitWork);
       assertDeliverablesDone(ticket, "Record your progress before submitting");
       const tm = timerStop(ticket, "AUTO", "Submitted for review");
-      await move(ticket, ["IN_PROGRESS"], { status: "SUBMITTED_FOR_REVIEW", reviewStatus: "PENDING", submittedAt: new Date(), submissionNote: input.message, ...tm.set }, tm.push.timeLog ? tm.push : undefined);
+      await move(ticket, ["IN_PROGRESS"], { status: "SUBMITTED_FOR_REVIEW", reviewStatus: "PENDING", reviewApprovals: [], submittedAt: new Date(), submissionNote: input.message, ...tm.set }, tm.push.timeLog ? tm.push : undefined);
       await log(base, user.id, "WORK_SUBMITTED", { fromStatus: from, toStatus: "SUBMITTED_FOR_REVIEW", message: input.message });
       // Routed to the assigned reviewer; only legacy tickets without one go back to the requester.
-      await note({ recipients: [reviewRoutedTo(ticket).id], title: "Work submitted for your review", message: `${ticket.ticketNumber} · ${ticket.title}` });
+      await note({ recipients: requiredReviewers(ticket), title: "Work submitted for your review", message: `${ticket.ticketNumber} · ${ticket.title}` });
       return;
     }
 
@@ -1045,6 +1087,15 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       // Approval is the verification: it can only happen once every requested quantity is reached.
       assertDeliverablesDone(ticket, "Not every deliverable is complete, so request changes instead");
       const now = new Date();
+      // With several reviewers the ticket closes only after the last one approves (a Super Admin can close it alone).
+      const waiting = rights.admin ? [] : pendingReviewers(ticket).filter((id) => id !== user.id);
+      if (waiting.length) {
+        const names = await User.find({ _id: { $in: waiting.map(oid) } }).select("name").lean();
+        await Ticket.updateOne({ _id: ticket._id, status: "SUBMITTED_FOR_REVIEW" }, { $addToSet: { reviewApprovals: oid(user.id) }, $push: { reviewComments: { author: oid(user.id), decision: "APPROVED", comment: input.message, createdAt: now } } });
+        await log(base, user.id, "REVIEW_PARTIALLY_APPROVED", { message: `Approved. Still waiting for: ${names.map((n) => n.name).join(", ")}${input.message ? `\n${input.message}` : ""}` });
+        await note({ recipients: [ticket.assignee, ticket.createdBy], title: "Review partly approved", message: `${ticket.ticketNumber}: ${waiting.length} more reviewer${waiting.length === 1 ? "" : "s"} to approve.` });
+        return;
+      }
       const verified = ticket.deliverables?.length ? { deliverables: toStored(verifyAll(recordsOf(ticket))) } : {};
       await move(
         ticket,
@@ -1069,6 +1120,7 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
         {
           status: "IN_PROGRESS",
           reviewStatus: "CHANGES_REQUESTED",
+          reviewApprovals: [],
           submittedAt: null,
           reviewDecidedBy: oid(user.id),
           reviewDecidedAt: new Date(),

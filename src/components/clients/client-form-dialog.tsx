@@ -58,6 +58,25 @@ function defaults(c?: ClientDTO): CreateClientInput {
   };
 }
 
+const FIELD_LABELS: Record<string, string> = { name: "Company name", contactPerson: "Contact person", email: "Email", phone: "Phone", projectManager: "Project Manager", website: "Website", contactEmail: "Contact email", contactPhone: "Contact phone", alternatePhone: "Alternate business phone", gstin: "GSTIN" };
+
+/** Flattens react-hook-form errors into "Field: message" lines. */
+function errorLines(errors: unknown, key = ""): string[] {
+  if (!errors || typeof errors !== "object") return [];
+  const e = errors as { message?: unknown; [k: string]: unknown };
+  if (typeof e.message === "string" && e.message) return [`${FIELD_LABELS[key] ?? ""}${FIELD_LABELS[key] ? ": " : ""}${e.message}`];
+  return Object.entries(e).filter(([k]) => k !== "ref").flatMap(([k, v]) => errorLines(v, k));
+}
+
+/** Scrolls the first field that is showing an error into view and focuses it. */
+function revealFirstError() {
+  setTimeout(() => {
+    const row = document.querySelector<HTMLElement>("#client-form [data-invalid]");
+    row?.scrollIntoView({ block: "center", behavior: "smooth" });
+    row?.querySelector<HTMLElement>("input, textarea, button")?.focus({ preventScroll: true });
+  }, 50);
+}
+
 type DuplicatePrompt = { code: "DUPLICATE_BLOCK" | "DUPLICATE_WARNING"; duplicates: DuplicateMatchDTO[]; canOverride: boolean; minReasonLength?: number; error: string };
 
 const MATCH_LABEL = { email: "same email", phone: "same phone", name: "similar name" } as const;
@@ -119,6 +138,7 @@ function ClientFormContents({
   // Create: Admin and Sales may fill restricted data. Edit: whatever the server says this user may change.
   // Anyone allowed to create clients gets the full onboarding form (billing/GST and service requirements), not just the Sales role.
   const canRestricted = isEdit ? !!client.can?.editRestricted : isAdmin || me.role === "SALES_EXECUTIVE" || hasPermission(me.role, "client:create");
+  const canApprove = me.role === "SUPER_ADMIN" || me.role === "PROJECT_MANAGER";
   const canStatus = isEdit ? !!client.can?.changeStatus : true;
   const canArchive = isEdit ? !!client.can?.archive : false;
   const { mutate } = useSWRConfig();
@@ -156,7 +176,7 @@ function ClientFormContents({
 
   async function submit(values: CreateClientInput, extra: { acknowledgeDuplicates?: boolean; duplicateOverrideReason?: string } = {}) {
     if (requirementsLoading || requirementsError) return;
-    if (!isEdit && !values.projectManager) { setError("projectManager", { message: "Select the Project Manager who will review this client" }); return; }
+    if (!isEdit && !values.projectManager) { setError("projectManager", { message: "Select the Project Manager who will review this client" }); toast.error("Please fill the required fields: Project Manager"); revealFirstError(); return; }
     const body: Record<string, unknown> = { ...values, salesOwner: isAdmin && values.salesOwner ? values.salesOwner : undefined, projectManager: values.projectManager || undefined, ...extra };
     if (canRestricted && client?.status !== "ARCHIVED") body.requirements = drafts.map(draftPayload);
     else delete body.requirements;
@@ -186,7 +206,14 @@ function ClientFormContents({
       }
       handleFormError(err, setError);
       if (err instanceof ApiClientError) setRequirementErrors(err.fieldErrors ?? {});
+      revealFirstError();
     }
+  }
+
+  function onInvalid(errs: unknown) {
+    const lines = [...new Set(errorLines(errs))];
+    toast.error(lines.length ? `Please fix ${lines.length === 1 ? "this" : "these"} before creating: ${lines.slice(0, 4).join(" · ")}${lines.length > 4 ? ` · +${lines.length - 4} more` : ""}` : "Please complete the required fields.");
+    revealFirstError();
   }
 
   const e = formState.errors;
@@ -200,7 +227,7 @@ function ClientFormContents({
           <DialogDescription>Company, main contact and commercial details. Projects are created separately under a client.</DialogDescription>
         </DialogHeader>
 
-        <form id="client-form" onSubmit={handleSubmit((v) => submit(v))} noValidate className="grid gap-4 sm:grid-cols-2">
+        <form id="client-form" onSubmit={handleSubmit((v) => submit(v), onInvalid)} noValidate className="grid gap-4 sm:grid-cols-2">
           <FormRow label="Company name" htmlFor="c-name" required error={e.name?.message} className="sm:col-span-2">
             <Input id="c-name" aria-invalid={!!e.name} {...register("name")} />
           </FormRow>
@@ -289,7 +316,7 @@ function ClientFormContents({
                 <Select value={field.value ?? "ACTIVE"} onValueChange={field.onChange}>
                   <SelectTrigger id="c-status"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {(["PROSPECT", "ACTIVE", "INACTIVE", ...(canArchive ? ["ARCHIVED"] : [])] as const).map((s) => <SelectItem key={s} value={s}>{humanize(s)}</SelectItem>)}
+                    {(["PROSPECT", ...((!client || client.status === "PROSPECT") && !canApprove ? [] : ["ACTIVE"]), "INACTIVE", ...(canArchive ? ["ARCHIVED"] : [])] as string[]).map((s) => <SelectItem key={s} value={s}>{humanize(s)}</SelectItem>)}
                   </SelectContent>
                 </Select>
               )} />

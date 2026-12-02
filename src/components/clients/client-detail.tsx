@@ -5,7 +5,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { format } from "date-fns";
 import { toast } from "sonner";
-import { Archive, ArchiveRestore, ArrowLeft, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, CheckCircle2, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -24,7 +24,11 @@ import { api, fetcher, qs } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import { formatDay } from "@/lib/dates";
 import type { AddressDTO, ClientContactDTO, ClientDTO, ClientHistoryDTO, ClientProjectDTO, Paginated } from "@/types/dto";
-import { ClientStatusBadge } from "./client-badges";
+import { useCurrentUser } from "@/components/providers/user-provider";
+import { ProjectApprovalDialog } from "@/components/projects/project-approval-dialog";
+import { ClientApprovalDialog } from "./client-approval-dialog";
+import { ClientDepartments } from "./client-departments";
+import { ClientStageBadge } from "./client-badges";
 import { ClientFormDialog } from "./client-form-dialog";
 import { ClientRequirements } from "./client-requirements";
 
@@ -201,6 +205,12 @@ export function ClientDetail({ id }: { id: string }) {
   const { data: c, error, isLoading, mutate } = useSWR<ClientDTO>(`/api/clients/${id}`, fetcher);
   const [editOpen, setEditOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [approveOpen, setApproveOpen] = useState(false);
+  const [tab, setTab] = useState("overview");
+  const me = useCurrentUser();
+  // A request waiting for verification is approved through the project (it checks Department Head ownership first).
+  const { data: clientProjects } = useSWR<ClientProjectDTO[]>(`/api/clients/${id}/projects`, fetcher);
+  const pendingProject = clientProjects?.find((p) => p.status === "HANDOVER_PENDING");
 
   if (isLoading && !c) return <DetailSkeleton />;
   if (error || !c) return <ErrorState message={error?.message ?? "Client not found"} onRetry={() => mutate()} />;
@@ -215,12 +225,13 @@ export function ClientDetail({ id }: { id: string }) {
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="truncate text-2xl font-semibold tracking-tight">{c.name}</h1>
-              <ClientStatusBadge status={c.status} />
+              <ClientStageBadge status={c.status} latestProjectStatus={c.latestProjectStatus} />
             </div>
             <p className="text-sm text-muted-foreground"><span className="font-mono">{c.clientCode}</span>{c.businessCategory ? ` · ${c.businessCategory}` : ""}{c.migratedFromProjects ? " · imported from project records" : ""}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             {c.can?.update ? <Button variant="outline" onClick={() => setEditOpen(true)}><Pencil /> Edit</Button> : null}
+            {c.can?.changeStatus && c.status === "PROSPECT" && (me.role === "PROJECT_MANAGER" || me.role === "SUPER_ADMIN") ? <Button onClick={() => setApproveOpen(true)}><CheckCircle2 /> Approve</Button> : null}
             {c.can?.archive ? (
               <Button variant="outline" onClick={() => setArchiveOpen(true)}>{archived ? <><ArchiveRestore /> Restore</> : <><Archive /> Archive</>}</Button>
             ) : null}
@@ -228,12 +239,13 @@ export function ClientDetail({ id }: { id: string }) {
         </div>
       </div>
 
-      <Tabs defaultValue="overview" className="gap-4">
+      <Tabs value={tab} onValueChange={setTab} className="gap-4">
         <TabsList className="flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           {full ? <TabsTrigger value="contacts">Contacts</TabsTrigger> : null}
           {full ? <TabsTrigger value="requirements">Service Requirements</TabsTrigger> : null}
-          <TabsTrigger value="projects">Projects{c.projectCount !== undefined ? ` (${c.projectCount})` : ""}</TabsTrigger>
+          {full ? <TabsTrigger value="departments">Departments</TabsTrigger> : null}
+          {c.status !== "PROSPECT" ? <TabsTrigger value="projects">Projects{c.projectCount !== undefined ? ` (${c.projectCount})` : ""}</TabsTrigger> : null}
           {full ? <TabsTrigger value="history">History</TabsTrigger> : null}
         </TabsList>
 
@@ -273,11 +285,14 @@ export function ClientDetail({ id }: { id: string }) {
         </TabsContent>
         {full ? <TabsContent value="contacts"><Contacts client={c} /></TabsContent> : null}
         {full ? <TabsContent value="requirements"><ClientRequirements client={c} /></TabsContent> : null}
-        <TabsContent value="projects"><Projects clientId={c.id} /></TabsContent>
+        <TabsContent value="departments"><ClientDepartments client={c} onSaved={() => mutate()} /></TabsContent>
+        {c.status !== "PROSPECT" ? <TabsContent value="projects"><Projects clientId={c.id} /></TabsContent> : null}
         {full ? <TabsContent value="history"><History clientId={c.id} /></TabsContent> : null}
       </Tabs>
 
       <ClientFormDialog open={editOpen} onOpenChange={setEditOpen} client={c} onSaved={() => mutate()} />
+      {pendingProject ? <ProjectApprovalDialog projectId={pendingProject.id} open={approveOpen} onOpenChange={setApproveOpen} onApproved={() => { mutate(); }} /> : null}
+      {!pendingProject ? <ClientApprovalDialog client={c} open={approveOpen} onOpenChange={setApproveOpen} onAssign={() => setTab("departments")} onApproved={() => { mutate(); setTab("projects"); }} /> : null}
       <ConfirmDialog
         open={archiveOpen}
         onOpenChange={setArchiveOpen}

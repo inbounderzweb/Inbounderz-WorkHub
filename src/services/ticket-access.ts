@@ -22,6 +22,8 @@ export type TicketLike = {
   projectManager?: any;
   reviewedBy?: any;
   assignedReviewer?: any;
+  coReviewers?: any[];
+  reviewApprovals?: any[];
   reviewStatus?: string | null;
 };
 
@@ -58,8 +60,8 @@ export async function ticketRights(user: CurrentUser, t: TicketLike): Promise<Ti
   const head = depts.some((d) => d.head?.toString() === user.id);
   const targetHead = target?.head?.toString() === user.id;
   const draft = t.status === "DRAFT";
-  const assignedReviewer = !!t.assignedReviewer && s(t.assignedReviewer) === user.id;
-  const reviewer = canReviewDeliverable({ userId: user.id, isAdmin: admin, ticket: { status: "SUBMITTED_FOR_REVIEW", createdBy: t.createdBy, assignee: t.assignee, assignedReviewer: t.assignedReviewer } });
+  const assignedReviewer = (!!t.assignedReviewer && s(t.assignedReviewer) === user.id) || (t.coReviewers ?? []).some((c) => s(c) === user.id);
+  const reviewer = canReviewDeliverable({ userId: user.id, isAdmin: admin, ticket: { status: "SUBMITTED_FOR_REVIEW", createdBy: t.createdBy, assignee: t.assignee, assignedReviewer: t.assignedReviewer, coReviewers: t.coReviewers, reviewApprovals: t.reviewApprovals } });
   const view = draft ? requester || admin : requester || assignee || triager || head || admin || assignedReviewer;
   return { admin, requester, assignee, triager, head, targetHead, assignedReviewer, reviewer, view };
 }

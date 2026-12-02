@@ -62,6 +62,8 @@ const assignFields = {
   overrideCapacity: z.boolean().optional().default(false),
   /** Independent reviewer of the finished work. Optional: without one the requester reviews (legacy). */
   reviewer: optionalObjectId,
+  /** Extra reviewers. All of them plus the main reviewer must approve before the ticket closes. */
+  coReviewers: z.array(objectId).max(10).optional(),
 };
 
 /** Every state change goes through one validated action endpoint. */
@@ -76,6 +78,7 @@ export const ticketActionSchema = z.discriminatedUnion("action", [
     /** Leave empty when nobody is available: the ticket stays in the Unassigned queue. */
     assignee: optionalObjectId,
     reviewer: assignFields.reviewer,
+    coReviewers: assignFields.coReviewers,
     estimatedHours: assignFields.estimatedHours,
     expectedCompletion: assignFields.expectedCompletion,
     overrideCapacity: assignFields.overrideCapacity,
@@ -84,7 +87,7 @@ export const ticketActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("assign"), ...assignFields, message: z.string().trim().max(2000).optional().default("") }),
   z.object({ action: z.literal("reassign"), ...assignFields, message }),
   /** Name or change the reviewer. A reason is required once the work is already waiting for review. */
-  z.object({ action: z.literal("set_reviewer"), reviewer: objectId, message: z.string().trim().max(2000).optional().default("") }),
+  z.object({ action: z.literal("set_reviewer"), reviewer: objectId, coReviewers: assignFields.coReviewers, message: z.string().trim().max(2000).optional().default("") }),
   z.object({ action: z.literal("set_dates"), estimatedHours: assignFields.estimatedHours, expectedCompletion: assignFields.expectedCompletion }),
   z.object({ action: z.literal("set_priority"), priority: z.enum(TASK_PRIORITIES), message: z.string().trim().max(2000).optional().default("") }),
   z.object({ action: z.literal("start"), pausePrevious: z.boolean().optional() }),

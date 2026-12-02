@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { NotificationKind } from "@/components/notifications/notification-kind";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { formatDistanceToNow } from "date-fns";
@@ -81,7 +82,7 @@ export function NotificationsMenu() {
                   >
                     <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", n.isRead ? "bg-transparent" : "bg-primary")} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{n.title}</span>
+                      <span className="flex items-center gap-1.5 text-sm font-medium"><span className="truncate">{n.title}</span><NotificationKind actionable={n.actionable} /></span>
                       {n.message ? <span className="line-clamp-2 block text-xs text-muted-foreground">{n.message}</span> : null}
                       <span className="mt-1 block text-[11px] text-muted-foreground">
                         {formatDistanceToNow(new Date(n.createdAt), { addSuffix: true })}

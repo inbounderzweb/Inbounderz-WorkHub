@@ -2,7 +2,7 @@ import "server-only";
 import type { CurrentUser } from "@/lib/auth/current-user";
 import { conflict, forbidden, notFound } from "@/lib/api";
 import { Client } from "@/models";
-import { clientRights, clientVisibilityFilter, type ClientRights } from "./client-access";
+import { clientRights, clientVisibilityFilter, isNamedHead, type ClientRights } from "./client-access";
 import { USER_REF_FIELDS } from "./mappers";
 import { oid } from "./scope";
 
@@ -22,7 +22,10 @@ export async function loadVisible(user: CurrentUser, id: string) {
   const visibility = await clientVisibilityFilter(user);
   const client = await Client.findOne({ $and: [{ _id: oid(id) }, visibility] }).populate(POPULATE_PEOPLE).lean();
   if (!client) throw notFound("Client not found");
-  return { client: client as any, rights: clientRights(user, client) };
+  let rights = clientRights(user, client);
+  // The Department Head named for this client's work can read all of it (not billing), read-only.
+  if (rights.level !== "FULL" && (await isNamedHead(user, client._id))) rights = { ...rights, level: "FULL", hideBilling: true };
+  return { client: client as any, rights };
 }
 
 export function requireFull(rights: ClientRights, what: string) {

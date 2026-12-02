@@ -105,7 +105,7 @@ async function main() {
         return original.apply(this, args);
       };
       const historyCount = await ClientHistory.countDocuments({ client: client.id });
-      try { await assert.rejects(performHandoverAction(pm, handover.projectId, { action: "accept", departments }), /Injected supporting membership failure/); }
+      try { await assert.rejects(performHandoverAction(pm, handover.projectId, { action: "accept" }), /Injected supporting membership failure/); }
       finally { ProjectMember.collection.updateOne = original; }
       assert.equal((await Project.findById(handover.projectId).lean())?.manager, null);
       assert.equal((await Project.findById(handover.projectId).lean())?.status, "HANDOVER_PENDING");
@@ -114,7 +114,7 @@ async function main() {
       assert.equal(await ClientHistory.countDocuments({ client: client.id }), historyCount);
     });
     await check("acceptance commits primary and supporting ownership together after retry", async () => {
-      await performHandoverAction(pm, handover.projectId, { action: "accept", departments });
+      await performHandoverAction(pm, handover.projectId, { action: "accept" });
       assert.equal(String((await Project.findById(handover.projectId).lean())?.manager), pm.id);
       assert.equal(await ProjectMember.countDocuments({ project: handover.projectId, isActive: true }), 3);
       assert.equal((await ProjectMember.findOne({ project: handover.projectId, user: pm.id }).lean())?.projectRole, "MANAGER");

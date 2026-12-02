@@ -290,7 +290,7 @@ export function TicketsView({ initialScope = "raised", embedded = false, assigne
                     return (
                       <TableRow
                         key={t.id}
-                        className={cn("cursor-pointer", manual && t.queuePosition === 1 && "bg-primary/[0.04]", dragId === t.id && "opacity-40", overId === t.id && dragId !== t.id && "bg-primary/10 shadow-[inset_0_2px_0_0_var(--color-primary)]")}
+                        className={cn("cursor-pointer", t.reviewStatus === "CHANGES_REQUESTED" && t.status === "IN_PROGRESS" && "bg-orange-50 hover:bg-orange-100/70 dark:bg-orange-950/20", manual && t.queuePosition === 1 && "bg-primary/[0.04]", dragId === t.id && "opacity-40", overId === t.id && dragId !== t.id && "bg-primary/10 shadow-[inset_0_2px_0_0_var(--color-primary)]")}
                         onClick={() => router.push(`/tickets/${t.id}`)}
                         draggable={manual && t.canReorder && !moving}
                         onDragStart={(e) => { setDragId(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); }}
@@ -335,7 +335,7 @@ export function TicketsView({ initialScope = "raised", embedded = false, assigne
                         </TableCell>
                         <TableCell className="hidden sm:table-cell"><PriorityBadge priority={t.priority} /></TableCell>
                         <TableCell className="text-sm">{closedView ? <span className="tabular whitespace-nowrap text-muted-foreground">{format(new Date(t.updatedAt), "d MMM yyyy")}</span> : <Due t={t} />}</TableCell>
-                        <TableCell className={showArrows && manual ? undefined : "pr-4"}><TicketStatusBadge status={t.status} /></TableCell>
+                        <TableCell className={showArrows && manual ? undefined : "pr-4"}><TicketStatusBadge status={t.status} />{t.reviewStatus === "CHANGES_REQUESTED" && t.status === "IN_PROGRESS" ? <span className="mt-1 block w-fit rounded-full border border-orange-300 bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-800">Changes requested</span> : null}</TableCell>
                         {manual && showArrows ? (
                           <TableCell className="pr-3" onClick={(e) => e.stopPropagation()}>
                             {t.canReorder && t.queuePosition ? (

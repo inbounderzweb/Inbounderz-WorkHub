@@ -78,9 +78,10 @@ function toDTO(r: any, rights: ClientRights, link: RequirementDTO["linkedProject
     config: r.config ?? {},
     summary: r.summary ?? "",
     currency: r.currency,
-    proposedBudget: r.proposedBudget ?? null,
-    adSpend: r.adSpend ?? null,
-    agencyFee: r.agencyFee ?? null,
+    // Prices are not for a department head who was only named on the work.
+    proposedBudget: rights.hideBilling ? null : r.proposedBudget ?? null,
+    adSpend: rights.hideBilling ? null : r.adSpend ?? null,
+    agencyFee: rights.hideBilling ? null : r.agencyFee ?? null,
     createdBy: toUserRef(r.createdBy),
     updatedBy: toUserRef(r.updatedBy),
     createdAt: iso(r.createdAt)!,

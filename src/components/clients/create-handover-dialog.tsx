@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useSWRConfig } from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -12,11 +12,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { Spinner } from "@/components/ui/spinner";
 import { FormRow } from "@/components/shared/form-row";
+import { useDepartmentOptions } from "@/hooks/use-options";
 import { CURRENCIES, SERVICE_LABELS, TASK_PRIORITIES } from "@/lib/constants";
-import { api, ApiClientError } from "@/lib/http";
+import { api, ApiClientError, fetcher } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import { createHandoverSchema } from "@/lib/validations/handover";
-import type { ClientDTO, RequirementDTO } from "@/types/dto";
+import type { ClientDepartmentsDTO, ClientDTO, RequirementDTO } from "@/types/dto";
 import { emptyTeam, HandoverTeamFields } from "./handover-team-fields";
 
 const amount = (n: number | null) => n === null ? "" : String(n);
@@ -30,13 +31,18 @@ export function CreateHandoverDialog({ client, requirements, onClose }: { client
   const [selected, setSelected] = useState<string[]>([]);
   const [services, setServices] = useState(() => eligible.map(serviceDraft));
   const [team, setTeam] = useState(() => ({ ...emptyTeam(), primaryPm: client.projectManager?.id ?? null }));
+  const { data: clientDepts } = useSWR<ClientDepartmentsDTO>(`/api/clients/${client.id}/departments`, fetcher);
+  const [deptReq, setDeptReq] = useState<Record<string, string> | null>(null);
+  const { data: departmentOptions, isLoading: deptLoading, error: deptError } = useDepartmentOptions();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  // Departments already set on the client are the starting point; the user can still change them here.
+  const depts = deptReq ?? Object.fromEntries((clientDepts?.items ?? []).map((i) => [i.department.id, i.requirements || `Work for ${client.name}`]));
   const chosen = services.filter((s) => selected.includes(s.requirementId));
   const changeService = (id: string, patch: Partial<ReturnType<typeof serviceDraft>>) => setServices((rows) => rows.map((r) => r.requirementId === id ? { ...r, ...patch } : r));
 
   async function save(submit: boolean) {
-    const parsed = createHandoverSchema.safeParse({ project, services: chosen, team, submit });
+    const parsed = createHandoverSchema.safeParse({ project, services: chosen, team, submit, departments: Object.entries(depts).map(([department, requirements]) => ({ department, requirements })) });
     if (!parsed.success) { setErrors(Object.fromEntries(parsed.error.issues.map((i) => [i.path.join("."), i.message]))); toast.error("Review the highlighted project fields"); return; }
     setErrors({}); setBusy(true);
     try {
@@ -44,7 +50,7 @@ export function CreateHandoverDialog({ client, requirements, onClose }: { client
       await mutate(`/api/clients/${client.id}/requirements`);
       await mutate(`/api/clients/${client.id}/projects`);
       await mutate(`/api/clients/${client.id}`);
-      toast.success(submit ? "Handover submitted for PM acceptance" : "Project draft created");
+      toast.success(submit ? "Request sent to the Project Manager for verification" : "Project draft created");
       onClose(); router.push(`/projects/${saved.projectId}`);
     } catch (err) { handleFormError(err); if (err instanceof ApiClientError) setErrors(err.fieldErrors ?? {}); }
     finally { setBusy(false); }
@@ -93,13 +99,27 @@ export function CreateHandoverDialog({ client, requirements, onClose }: { client
               </section>;
             })}
           </div>
+          <div className="space-y-3 sm:col-span-2">
+            <p className="text-sm font-medium">Required departments</p>
+            <p className="text-xs text-muted-foreground">Tell the Project Manager which departments are needed and what each must deliver. Departments are only informed. Tasks are created when the Project Manager assigns them.</p>
+            {errors.departments ? <p role="alert" className="text-sm text-destructive">{errors.departments}</p> : null}
+            {deptError ? <p role="alert" className="text-sm text-destructive">Could not load departments.</p> : deptLoading ? <p className="text-sm text-muted-foreground">Loading departments…</p> : !departmentOptions?.length ? <p className="text-sm text-muted-foreground">No departments available.</p> : null}
+            {departmentOptions?.filter((d) => d.status === "ACTIVE").map((d) => {
+              const checked = d.id in depts;
+              const index = Object.keys(depts).indexOf(d.id);
+              return <section key={d.id} className="space-y-2 rounded-lg border p-3">
+                <label className="flex items-center gap-2 text-sm font-medium"><Checkbox checked={checked} onCheckedChange={(v) => setDeptReq((() => { const next = { ...depts }; if (v === true) next[d.id] = next[d.id] ?? ""; else delete next[d.id]; return next; })())} />{d.name}</label>
+                {checked ? <FormRow label={`What does ${d.name} need to do?`} htmlFor={`dr-${d.id}`} required error={errors[`departments.${index}.requirements`]}><Textarea id={`dr-${d.id}`} placeholder="e.g. 20 posters, 4 reels, brand colours attached" value={depts[d.id]} onChange={(e) => setDeptReq({ ...depts, [d.id]: e.target.value })} /></FormRow> : null}
+              </section>;
+            })}
+          </div>
           <div className="sm:col-span-2"><HandoverTeamFields value={team} onChange={setTeam} errors={errors} disabled={busy} /></div>
           <FormRow label="Project notes" htmlFor="h-project-notes" error={errors["project.notes"]} className="sm:col-span-2"><Textarea id="h-project-notes" value={project.notes} onChange={(e) => setProject({ ...project, notes: e.target.value })} /></FormRow>
         </fieldset>
         <DialogFooter className="sticky -bottom-4 bg-popover">
           <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
           <Button variant="outline" disabled={busy || !selected.length} onClick={() => save(false)}>Save project draft</Button>
-          <Button disabled={busy || !selected.length} onClick={() => save(true)}>{busy ? <Spinner /> : null} Submit handover</Button>
+          <Button disabled={busy || !selected.length} onClick={() => save(true)}>{busy ? <Spinner /> : null} Send to Project Manager</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

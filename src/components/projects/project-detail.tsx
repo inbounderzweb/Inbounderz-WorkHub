@@ -8,6 +8,7 @@ import { format, isPast } from "date-fns";
 import { toast } from "sonner";
 import {
   AlarmClock,
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   ArrowLeft,
@@ -130,6 +131,20 @@ export function ProjectDetail({ id }: { id: string }) {
           </div>
         </div>
       </section>
+
+      {p.departmentMessages.length ? (
+        <section role="alert" aria-label="Important message from the Project Manager" className="space-y-2 rounded-xl border-2 border-amber-400 bg-amber-50 p-4 text-amber-950">
+          <p className="flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="size-4 text-amber-600" /> Important message from the Project Manager</p>
+          <ul className="space-y-2">
+            {p.departmentMessages.map((m, i) => (
+              <li key={i} className="rounded-lg bg-white/70 p-3 text-sm">
+                <p className="mb-1 flex flex-wrap items-center gap-2 text-xs"><span className="flex items-center gap-1.5 font-medium"><span className="size-2 rounded-full" style={{ backgroundColor: m.department.color }} />{m.department.name}</span>{m.by ? <span className="text-amber-800">· {m.by.name}</span> : null}{m.at ? <span className="text-amber-800">· {format(day(m.at), "d MMM yyyy")}</span> : null}</p>
+                <p className="whitespace-pre-wrap font-medium">{m.message}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {p.handover ? <ProjectHandover key={p.handover.assignmentId} project={p} onChanged={() => mutate()} /> : null}
 

@@ -14,6 +14,7 @@ import { handleFormError } from "@/lib/form";
 import type { ClientDTO, RequirementDTO } from "@/types/dto";
 import { draftFromDTO, draftPayload, RequirementsEditor, type RequirementDraft } from "./requirement-form";
 import { CreateHandoverDialog } from "./create-handover-dialog";
+import { RequirementDispatchPanel } from "./requirement-dispatch-panel";
 
 export function ClientRequirements({ client }: { client: ClientDTO }) {
   const me = useCurrentUser();
@@ -39,7 +40,7 @@ export function ClientRequirements({ client }: { client: ClientDTO }) {
   }
   if (error) return <ErrorState message={error.message} onRetry={() => mutate()} />;
   if (!data) return <p className="p-4 text-sm">Loading service requirements…</p>;
-  return <Panel title="Service requirements" description="Collect interest, scope and quotes here. Approved requirements can become confirmed project services.">
+  return <div className="space-y-4"><Panel title="Service requirements" description="Collect interest, scope and quotes here. Approved requirements can become confirmed project services.">
     <div className="space-y-4 p-4">
       <RequirementsEditor value={drafts ?? data.map(draftFromDTO)} onChange={setDrafts} errors={errors} disabled={!writable || busy} defaultCurrency={client.defaultCurrency} />
       {errors.requirements ? <p role="alert" className="text-sm text-destructive">{errors.requirements}</p> : null}
@@ -51,5 +52,7 @@ export function ClientRequirements({ client }: { client: ClientDTO }) {
       {dirty ? <p className="text-xs text-muted-foreground">Save requirement changes before creating a project.</p> : null}
     </div>
     {creating ? <CreateHandoverDialog client={client} requirements={data} onClose={() => setCreating(false)} /> : null}
-  </Panel>;
+  </Panel>
+  {!dirty ? <RequirementDispatchPanel clientId={client.id} requirements={data} /> : null}
+  </div>;
 }

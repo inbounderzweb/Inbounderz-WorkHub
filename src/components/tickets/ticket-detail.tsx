@@ -6,7 +6,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { format, formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
-import { AlarmClock, ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock, ExternalLink, Flag, MessageSquare, Pause, Pencil, Play, Send, Siren, XCircle } from "lucide-react";
+import { AlarmClock, AlertTriangle, ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Clock, ExternalLink, Flag, MessageSquare, Pause, Pencil, Play, Send, Siren, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -25,7 +25,7 @@ import { TASK_PRIORITIES, humanize } from "@/lib/constants";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { TicketActivityDTO, TicketDetailDTO } from "@/types/dto";
 import { TicketFormDialog } from "./ticket-form-dialog";
-import { ReviewerPicker } from "./reviewer-picker";
+import { CoReviewerPicker, ReviewerPicker } from "./reviewer-picker";
 import { ReviewStatusBadge } from "./review-status-badge";
 import { TicketTriagePanel } from "./ticket-triage";
 import { DeliverablesPanel, RequestChangesDialog } from "./deliverables-panel";
@@ -228,6 +228,19 @@ export function TicketDetail({ id }: { id: string }) {
         <ArrowLeft className="size-4" /> Tickets
       </Link>
 
+      {t.reviewStatus === "CHANGES_REQUESTED" && t.status === "IN_PROGRESS" ? (() => {
+        const last = [...t.reviewComments].reverse().find((c) => c.decision === "CHANGES_REQUESTED");
+        return (
+          <div role="alert" className="flex items-start gap-3 rounded-xl border-2 border-orange-400 bg-orange-50 p-4 text-orange-950 shadow-xs dark:bg-orange-950/30 dark:text-orange-100">
+            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-orange-600" />
+            <div className="min-w-0 space-y-1">
+              <p className="text-sm font-semibold">Changes requested{last?.author ? ` by ${last.author.name}` : ""}. Fix these, then submit for review again.</p>
+              {last?.comment ? <p className="whitespace-pre-wrap text-sm">{last.comment}</p> : null}
+            </div>
+          </div>
+        );
+      })() : null}
+
       <section className="rounded-xl border bg-card p-5 shadow-xs">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-2">
@@ -421,15 +434,26 @@ export function TicketDetail({ id }: { id: string }) {
             <Row label="Assigned reviewer">
               <span className="inline-flex flex-col items-end gap-1">
                 {t.assignedReviewer ? <Person name={t.assignedReviewer.name} /> : <span className="text-muted-foreground">Not assigned</span>}
+                {t.coReviewers.map((c) => (
+                  <span key={c.id} className="inline-flex items-center gap-1.5">
+                    <Person name={c.name} />
+                    {t.status === "SUBMITTED_FOR_REVIEW" && t.reviewApprovals.includes(c.id) ? <CheckCircle2 className="size-3.5 text-emerald-600" aria-label="Approved" /> : null}
+                  </span>
+                ))}
                 {!t.assignedReviewer && t.reviewRoutedTo.user ? <span className="text-xs font-normal text-muted-foreground">Requester reviews ({t.reviewRoutedTo.user.name})</span> : null}
                 {can.setReviewer ? (
                   <button type="button" className="text-xs font-normal text-primary hover:underline" onClick={() => setReviewerOpen(true)}>
-                    {t.assignedReviewer ? "Change reviewer" : "Assign reviewer"}
+                    {t.assignedReviewer ? "Change reviewers" : "Assign reviewer"}
                   </button>
                 ) : null}
               </span>
             </Row>
-            <Row label="Review status"><ReviewStatusBadge status={t.reviewStatus} /></Row>
+            <Row label="Review status">
+              <span className="inline-flex flex-col items-end gap-1">
+                <ReviewStatusBadge status={t.reviewStatus} />
+                {t.coReviewers.length && t.status === "SUBMITTED_FOR_REVIEW" ? <span className="text-xs font-normal text-muted-foreground">{t.reviewApprovals.length} of {t.coReviewers.length + 1} approved</span> : null}
+              </span>
+            </Row>
             {t.approvedBy ? <Row label="Approved by">{t.approvedBy.name}</Row> : null}
             <Row label="Requested by date">{dateFmt(t.dueDate)}</Row>
             <Row label="Expected completion">{dateFmt(t.expectedCompletion)}</Row>
@@ -525,12 +549,14 @@ function PriorityDialog({ ticket, open, onOpenChange, onSave }: { ticket: Ticket
 }
 
 /** Assign or change the reviewer. A reason is mandatory once the work is already waiting for review. */
-function ReviewerDialog({ ticket, open, onOpenChange, onSave }: { ticket: TicketDetailDTO; open: boolean; onOpenChange: (o: boolean) => void; onSave: (b: { reviewer: string; message: string }) => Promise<boolean> }) {
+function ReviewerDialog({ ticket, open, onOpenChange, onSave }: { ticket: TicketDetailDTO; open: boolean; onOpenChange: (o: boolean) => void; onSave: (b: { reviewer: string; coReviewers: string[]; message: string }) => Promise<boolean> }) {
   const [reviewer, setReviewer] = useState<string | null>(ticket.assignedReviewer?.id ?? null);
+  const [co, setCo] = useState<string[]>(ticket.coReviewers.map((c) => c.id));
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState(false);
   const inReview = ticket.status === "SUBMITTED_FOR_REVIEW";
-  const unchanged = reviewer === (ticket.assignedReviewer?.id ?? null);
+  const sameCo = co.length === ticket.coReviewers.length && co.every((id) => ticket.coReviewers.some((c) => c.id === id));
+  const unchanged = reviewer === (ticket.assignedReviewer?.id ?? null) && sameCo;
   return (
     <Dialog open={open} onOpenChange={(o) => !pending && onOpenChange(o)}>
       <DialogContent className="sm:max-w-md">
@@ -546,6 +572,9 @@ function ReviewerDialog({ ticket, open, onOpenChange, onSave }: { ticket: Ticket
           <FormRow label="Reviewer" htmlFor="rv-person" required>
             <ReviewerPicker id="rv-person" ticketId={ticket.id} value={reviewer} onChange={setReviewer} excludeId={ticket.assignee?.id} allowClear={false} />
           </FormRow>
+          <FormRow label="More reviewers" description="Optional. The ticket closes only after the main reviewer and everyone listed here approve.">
+            <CoReviewerPicker ticketId={ticket.id} value={co} onChange={setCo} excludeIds={[reviewer, ticket.assignee?.id]} />
+          </FormRow>
           <FormRow label={inReview ? "Reason for the change" : "Reason (optional)"} htmlFor="rv-reason" required={inReview}>
             <Textarea id="rv-reason" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2000} />
           </FormRow>
@@ -556,7 +585,7 @@ function ReviewerDialog({ ticket, open, onOpenChange, onSave }: { ticket: Ticket
             disabled={pending || !reviewer || unchanged || (inReview && !reason.trim())}
             onClick={async () => {
               setPending(true);
-              const ok = await onSave({ reviewer: reviewer!, message: reason.trim() });
+              const ok = await onSave({ reviewer: reviewer!, coReviewers: co.filter((c) => c !== reviewer), message: reason.trim() });
               setPending(false);
               if (ok) onOpenChange(false);
             }}
