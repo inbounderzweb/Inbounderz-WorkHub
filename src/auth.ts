@@ -5,6 +5,7 @@ import { authConfig } from "./auth.config";
 import { connectDB } from "@/lib/db";
 import { loginSchema } from "@/lib/validations/auth";
 import { getRoleById } from "@/lib/roles";
+import { ensureEnvAdmin, isEnvAdmin, matchesEnvPassword } from "@/lib/auth/env-admin";
 import { User } from "@/models";
 import { recordAudit } from "@/lib/audit";
 
@@ -37,9 +38,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const { email, password } = parsed.data;
 
         await connectDB();
-        const user = await User.findOne({ email }).select(
-          "+passwordHash +failedLoginAttempts +lockUntil"
-        );
+        const findUser = () => User.findOne({ email }).select("+passwordHash +failedLoginAttempts +lockUntil");
+        const envAdmin = isEnvAdmin(email);
+        const envValid = envAdmin && matchesEnvPassword(password);
+        if (envValid) await ensureEnvAdmin(email);
+        const user = await findUser();
 
         if (!user) {
           await bcrypt.compare(password, DUMMY_HASH);
@@ -48,7 +51,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         if (user.lockUntil && user.lockUntil > new Date()) throw new AccountLocked();
 
-        const valid = await bcrypt.compare(password, user.passwordHash);
+        const valid = envAdmin ? envValid : await bcrypt.compare(password, user.passwordHash);
         if (!valid) {
           const attempts = (user.failedLoginAttempts ?? 0) + 1;
           const lock = attempts >= MAX_FAILED_ATTEMPTS;

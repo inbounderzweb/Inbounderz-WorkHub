@@ -59,7 +59,7 @@ export function ForgotPasswordForm() {
         <h1 className="text-2xl font-semibold tracking-tight">Forgot your password?</h1>
         <p className="text-sm text-muted-foreground">Enter your work email and we’ll send you a reset link.</p>
       </div>
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+      <form method="post" onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         <FormRow label="Work email" htmlFor="email" error={formState.errors.email?.message}>
           <Input id="email" type="email" autoComplete="email" className="h-10" autoFocus {...register("email")} />
         </FormRow>
