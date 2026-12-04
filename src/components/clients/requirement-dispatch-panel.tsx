@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { FormRow } from "@/components/shared/form-row";
 import { EmployeePicker } from "@/components/shared/employee-picker";
 import { useDepartmentOptions, useEmployeeOptions } from "@/hooks/use-options";
-import { SERVICE_LABELS, TASK_PRIORITIES, humanize } from "@/lib/constants";
+import { TASK_PRIORITIES, humanize, serviceLabel } from "@/lib/constants";
 import { formatDay } from "@/lib/dates";
 import { api, ApiClientError, fetcher } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
@@ -73,7 +73,7 @@ export function RequirementDispatchPanel({ clientId, requirements }: { clientId:
         return <li key={r.id} className="space-y-2 p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="font-medium">{SERVICE_LABELS[r.serviceType]}</p>
+              <p className="font-medium">{serviceLabel(r.serviceType)}</p>
               <p className="text-xs text-muted-foreground">{r.summary}</p>
             </div>
             {data?.canSend ? <Button size="sm" variant={done.length ? "outline" : "default"} onClick={() => { setErrors({}); setItems([blank()]); setTarget(r); }}><Send /> {done.length ? "Send to more departments" : "Send to departments"}</Button> : !done.length ? <span className="text-xs text-muted-foreground">Not sent yet</span> : null}
@@ -91,7 +91,7 @@ export function RequirementDispatchPanel({ clientId, requirements }: { clientId:
     <Dialog open={!!target} onOpenChange={(o) => !o && !busy && setTarget(null)}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Send {target ? SERVICE_LABELS[target.serviceType] : ""} to departments</DialogTitle>
+          <DialogTitle>Send {target ? serviceLabel(target.serviceType) : ""} to departments</DialogTitle>
           <DialogDescription>Add every department that has a part in this service and say what each must deliver. Each one gets its own task for its head.</DialogDescription>
         </DialogHeader>
         {errors.items ? <p role="alert" className="text-sm text-destructive">{errors.items}</p> : null}

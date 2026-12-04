@@ -74,6 +74,7 @@ export type DepartmentDTO = {
   description: string;
   color: string;
   status: DepartmentStatus;
+  jobRoles: string[];
   head: UserRef | null;
   teamLeaders: UserRef[];
   projectManagers: UserRef[];
@@ -106,7 +107,7 @@ export type DepartmentDetailDTO = DepartmentDTO & {
   };
 };
 
-export type DepartmentOptionDTO = DepartmentRef & { status: DepartmentStatus };
+export type DepartmentOptionDTO = DepartmentRef & { status: DepartmentStatus; jobRoles?: string[] };
 
 export type TaskSummaryDTO = {
   id: string;

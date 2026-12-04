@@ -193,6 +193,28 @@ export function DepartmentDetail({ id }: { id: string }) {
         </Panel>
       </div>
 
+      <Panel
+        title={`Job roles (${d.jobRoles.length})`}
+        action={
+          d.can.edit ? (
+            <Button variant="ghost" size="xs" onClick={() => setEditOpen(true)}>
+              <Pencil /> Manage
+            </Button>
+          ) : null
+        }
+        bodyClassName="p-4"
+      >
+        {d.jobRoles.length ? (
+          <ul className="flex flex-wrap gap-2">
+            {d.jobRoles.map((r) => (
+              <li key={r} className="rounded-full border px-3 py-1 text-sm">{r}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">No job roles added</p>
+        )}
+      </Panel>
+
       <Tabs defaultValue={canReadEmployees ? "employees" : "tasks"} className="gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <TabsList>

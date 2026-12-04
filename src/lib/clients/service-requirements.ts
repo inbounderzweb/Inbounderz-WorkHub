@@ -11,8 +11,10 @@ import {
   CURRENCIES,
   DEFAULT_CURRENCY,
   REQUIREMENT_STATUSES,
-  SERVICE_TYPES,
   TASK_PRIORITIES,
+  isCustomService,
+  isServiceType,
+  type BuiltinServiceType,
   type RequirementStatus,
   type ServiceType,
 } from "@/lib/constants";
@@ -127,7 +129,11 @@ export const CONFIG_SCHEMAS = {
     priority: z.preprocess(blank, z.enum(TASK_PRIORITIES).default("MEDIUM")),
     additional: text(),
   }),
-} as const satisfies Record<ServiceType, z.ZodType>;
+} as const satisfies Record<BuiltinServiceType, z.ZodType>;
+
+/** Every added service type shares one standard set of fields. */
+const CUSTOM_CONFIG_SCHEMA = z.object({ description: text(), additional: text() });
+const schemaFor = (type: ServiceType) => (isCustomService(type) ? CUSTOM_CONFIG_SCHEMA : CONFIG_SCHEMAS[type]);
 
 export type RequirementConfig = Record<string, unknown>;
 
@@ -135,7 +141,7 @@ export type RequirementConfig = Record<string, unknown>;
 export function defaultConfig(type: ServiceType): RequirementConfig {
   const base: Record<string, unknown> = {};
   if (type === "QUICK_WORK") return { title: "", description: "", entryDate: null, deadline: null, maxHours: null, priority: "MEDIUM", additional: "" };
-  const parsed = CONFIG_SCHEMAS[type].safeParse({});
+  const parsed = schemaFor(type).safeParse({});
   return parsed.success ? (parsed.data as RequirementConfig) : base;
 }
 
@@ -143,7 +149,7 @@ export function defaultConfig(type: ServiceType): RequirementConfig {
 
 const AMOUNT_KEYS = ["proposedBudget", "adSpend", "agencyFee"] as const;
 /** Which amounts each service can carry. Everything else is stored as null. */
-export const SERVICE_AMOUNTS: Record<ServiceType, readonly (typeof AMOUNT_KEYS)[number][]> = {
+const BUILTIN_AMOUNTS: Record<BuiltinServiceType, readonly (typeof AMOUNT_KEYS)[number][]> = {
   SMM: ["proposedBudget"],
   SEM: ["adSpend", "agencyFee"],
   SEO: ["proposedBudget"],
@@ -151,11 +157,12 @@ export const SERVICE_AMOUNTS: Record<ServiceType, readonly (typeof AMOUNT_KEYS)[
   VIDEO: ["proposedBudget"],
   QUICK_WORK: ["proposedBudget"],
 };
+export const amountsFor = (type: ServiceType): readonly (typeof AMOUNT_KEYS)[number][] => (isCustomService(type) ? ["proposedBudget"] : BUILTIN_AMOUNTS[type]);
 
 export const requirementInputSchema = z.object({
   /** Present when updating an existing requirement in a bulk save. */
   id: z.string().regex(/^[a-f\d]{24}$/i).nullish(),
-  serviceType: z.enum(SERVICE_TYPES),
+  serviceType: z.custom<ServiceType>(isServiceType, "Choose a service"),
   status: z.enum(REQUIREMENT_STATUSES).default("INTERESTED"),
   currency: z.enum(CURRENCIES).default(DEFAULT_CURRENCY),
   proposedBudget: money,
@@ -184,6 +191,7 @@ const joined = (items: unknown) => (Array.isArray(items) ? (items as string[]).j
 function stageErrors(type: ServiceType, c: RequirementConfig, status: RequirementStatus, amounts: Record<string, number | null>): Record<string, string> {
   const errors: Record<string, string> = {};
   if (status === "INTERESTED" || status === "NOT_PROCEEDING") return errors;
+  if (isCustomService(type) && !c.description) errors["config.description"] = "Describe the scope";
   switch (type) {
     case "SMM":
       if (!["posters", "videos", "microDramas", "campaigns", "youtubeVideos"].some((k) => num(c[k]) > 0)) errors["config.posters"] = "Enter at least one quantity";
@@ -226,6 +234,7 @@ function stageErrors(type: ServiceType, c: RequirementConfig, status: Requiremen
 export function summarizeRequirement(type: ServiceType, c: RequirementConfig): string {
   const parts: string[] = [];
   const q = (n: unknown, label: string) => (num(n) > 0 ? parts.push(`${num(n)} ${label}`) : null);
+  if (isCustomService(type) && c.description) parts.push(String(c.description).split("\n")[0]);
   switch (type) {
     case "SMM":
       q(c.posters, "posters"); q(c.videos, "videos"); q(c.microDramas, "micro dramas"); q(c.campaigns, "campaigns"); q(c.youtubeVideos, "YouTube videos");
@@ -279,12 +288,12 @@ export function parseRequirement(raw: unknown, opts: { existingEntryDate?: strin
   const base = requirementInputSchema.safeParse(raw);
   if (!base.success) return { ok: false, errors: flattenIssues(base.error.issues) };
   const v = base.data;
-  const cfg = CONFIG_SCHEMAS[v.serviceType].safeParse(v.config);
+  const cfg = schemaFor(v.serviceType).safeParse(v.config);
   if (!cfg.success) return { ok: false, errors: prefixConfig(flattenIssues(cfg.error.issues)) };
   const config = { ...(cfg.data as RequirementConfig) };
   if (v.serviceType === "QUICK_WORK") config.entryDate = opts.existingEntryDate || opts.today || new Date().toISOString().slice(0, 10);
 
-  const allowed = SERVICE_AMOUNTS[v.serviceType];
+  const allowed = amountsFor(v.serviceType);
   const amounts = Object.fromEntries(AMOUNT_KEYS.map((k) => [k, allowed.includes(k) ? (v[k] as number | null) : null])) as Record<(typeof AMOUNT_KEYS)[number], number | null>;
   const errors = stageErrors(v.serviceType, config, v.status, amounts);
   if (v.serviceType === "QUICK_WORK" && config.deadline && config.entryDate && String(config.deadline) < String(config.entryDate)) errors["config.deadline"] = "The deadline cannot be before the entry date";
@@ -329,7 +338,7 @@ const opts = (list: readonly string[]) => list.map((v) => ({ value: v, label: v 
 const labelled = (map: Record<string, string>) => Object.entries(map).map(([value, label]) => ({ value, label }));
 const additional: FieldSpec = { key: "additional", label: "Additional requirements", kind: "longtext", wide: true };
 
-export const SERVICE_FIELDS: Record<ServiceType, FieldSpec[]> = {
+const BUILTIN_FIELDS: Record<BuiltinServiceType, FieldSpec[]> = {
   SMM: [
     { key: "posters", label: "Number of posters", kind: "count" },
     { key: "videos", label: "Number of videos", kind: "count" },
@@ -396,8 +405,11 @@ export const SERVICE_FIELDS: Record<ServiceType, FieldSpec[]> = {
   ],
 };
 
+const CUSTOM_FIELDS: FieldSpec[] = [{ key: "description", label: "Description / scope", kind: "longtext", wide: true }, additional];
+export const fieldsFor = (type: ServiceType) => (isCustomService(type) ? CUSTOM_FIELDS : BUILTIN_FIELDS[type]);
+
 /** Label for the single budget a service carries (or the two SEM amounts). */
-export const BUDGET_LABEL: Record<ServiceType, string> = {
+const BUILTIN_BUDGET_LABELS: Record<BuiltinServiceType, string> = {
   SMM: "Proposed budget",
   SEM: "Proposed budget",
   SEO: "Proposed monthly budget",
@@ -405,11 +417,12 @@ export const BUDGET_LABEL: Record<ServiceType, string> = {
   VIDEO: "Proposed budget",
   QUICK_WORK: "Proposed budget (optional)",
 };
+export const budgetLabelFor = (type: ServiceType) => (isCustomService(type) ? "Proposed budget" : BUILTIN_BUDGET_LABELS[type]);
 
 /** Non-empty configuration as label/value rows for display. */
 export function configRows(type: ServiceType, config: RequirementConfig): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];
-  for (const f of SERVICE_FIELDS[type]) {
+  for (const f of fieldsFor(type)) {
     const v = config?.[f.key];
     if (f.kind === "flag") { if (v) rows.push({ label: f.group ? `${f.group}: ${f.label}` : f.label, value: "Yes" }); continue; }
     if (v === null || v === undefined || v === "" || v === 0 || (Array.isArray(v) && !v.length)) continue;

@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { DeliverablesEditor, type DeliverableDraft } from "@/components/tickets/deliverables-editor";
 import { FormRow } from "@/components/shared/form-row";
 import { HandoverTeamFields, type HandoverTeamDraft } from "@/components/clients/handover-team-fields";
-import { SERVICE_LABELS, MIN_REJECTION_REASON, REQUEST_STATUS_LABELS, humanize } from "@/lib/constants";
+import { serviceLabel, MIN_REJECTION_REASON, REQUEST_STATUS_LABELS, humanize } from "@/lib/constants";
 import { formatDay } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { api, ApiClientError } from "@/lib/http";
@@ -63,7 +63,7 @@ export function ProjectHandover({ project, onChanged }: { project: ProjectDetail
         <div className="flex flex-wrap gap-2">
           {a.can.nominate ? <Button variant="outline" disabled={busy} onClick={() => { setErrors({}); setTeam({ primaryPm: a.primaryPm?.id ?? null, supportingPms: a.supportingPms.map((p) => p.id), coordinator: a.coordinator?.id ?? null, handoverNotes: a.handoverNotes, proposedHandoverDate: a.proposedHandoverDate?.slice(0, 10) ?? "" }); setDialog("nominate"); }}>Nominate PM team</Button> : null}
           {a.can.submit ? <Button disabled={busy} onClick={() => act({ action: "submit" })}>Submit handover</Button> : null}
-          {a.can.revise ? <Button variant="outline" disabled={busy} onClick={() => { setErrors({}); setReason(""); setDraft(project.services.map((sv) => ({ id: sv.id, label: SERVICE_LABELS[sv.serviceType], confirmedScope: sv.confirmedScope, deliverables: sv.deliverables.map((d) => ({ id: d.id, type: d.type, quantity: d.quantity, specifications: d.specifications })), approvedBudget: numText(sv.approvedBudget), agencyFee: numText(sv.agencyFee), adSpend: numText(sv.adSpend), showMoney: { budget: sv.approvedBudget !== null, fee: sv.agencyFee !== null, ad: sv.adSpend !== null } }))); setDialog("revise"); }}>Edit scope</Button> : null}
+          {a.can.revise ? <Button variant="outline" disabled={busy} onClick={() => { setErrors({}); setReason(""); setDraft(project.services.map((sv) => ({ id: sv.id, label: serviceLabel(sv.serviceType), confirmedScope: sv.confirmedScope, deliverables: sv.deliverables.map((d) => ({ id: d.id, type: d.type, quantity: d.quantity, specifications: d.specifications })), approvedBudget: numText(sv.approvedBudget), agencyFee: numText(sv.agencyFee), adSpend: numText(sv.adSpend), showMoney: { budget: sv.approvedBudget !== null, fee: sv.agencyFee !== null, ad: sv.adSpend !== null } }))); setDialog("revise"); }}>Edit scope</Button> : null}
           {a.can.respond ? <><Button disabled={busy} onClick={() => setApproveOpen(true)}>Approve project</Button><Button variant="destructive" disabled={busy} onClick={() => { setErrors({}); setReason(""); setDialog("reject"); }}>Reject &amp; cancel project</Button></> : null}
         </div>
         <details><summary className="cursor-pointer font-medium">Assignment history</summary>
@@ -76,7 +76,7 @@ export function ProjectHandover({ project, onChanged }: { project: ProjectDetail
     <ProjectDepartments project={project} onChanged={onChanged} />
     <Panel title="Confirmed project services">
       <ul className="divide-y">{project.services.map((s) => <li key={s.id} className="space-y-2 p-4 text-sm">
-        <p className="font-medium">{SERVICE_LABELS[s.serviceType]} · {humanize(s.status)}</p>
+        <p className="font-medium">{serviceLabel(s.serviceType)} · {humanize(s.status)}</p>
         <p className="whitespace-pre-wrap">{s.confirmedScope}</p>
         <p className="text-xs text-muted-foreground">{formatDay(s.startDate)} → {formatDay(s.endDate)}{s.estimatedHours !== null ? ` · ${s.estimatedHours} estimated hours` : ""}</p>
         <dl className="flex flex-wrap gap-4">{([ ["Approved budget", s.approvedBudget], ["Agency fee", s.agencyFee], ["Advertising spend", s.adSpend] ] as const).filter(([, v]) => v !== null).map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd>{formatMoney(value!, s.currency)}</dd></div>)}</dl>

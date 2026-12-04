@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/dashboard/panel";
 import { ErrorState } from "@/components/shared/states";
 import { useCurrentUser } from "@/components/providers/user-provider";
+import { serviceLabel } from "@/lib/constants";
 import { hasPermission } from "@/lib/permissions";
 import { api, ApiClientError, fetcher } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
@@ -44,7 +45,7 @@ export function ClientRequirements({ client }: { client: ClientDTO }) {
     <div className="space-y-4 p-4">
       <RequirementsEditor value={drafts ?? data.map(draftFromDTO)} onChange={setDrafts} errors={errors} disabled={!writable || busy} defaultCurrency={client.defaultCurrency} />
       {errors.requirements ? <p role="alert" className="text-sm text-destructive">{errors.requirements}</p> : null}
-      {data.some((r) => r.linkedProject) ? <ul className="space-y-1 text-sm">{data.filter((r) => r.linkedProject).map((r) => <li key={r.id}>{r.serviceType}: <Link className="underline" href={`/projects/${r.linkedProject!.id}`}>{r.linkedProject!.code} · {r.linkedProject!.name}</Link></li>)}</ul> : null}
+      {data.some((r) => r.linkedProject) ? <ul className="space-y-1 text-sm">{data.filter((r) => r.linkedProject).map((r) => <li key={r.id}>{serviceLabel(r.serviceType)}: <Link className="underline" href={`/projects/${r.linkedProject!.id}`}>{r.linkedProject!.code} · {r.linkedProject!.name}</Link></li>)}</ul> : null}
       <div className="flex flex-wrap gap-2">
         {writable ? <Button disabled={busy || !dirty} onClick={save}>Save requirements</Button> : null}
         {writable && hasPermission(me.role, "project:handover") ? <Button variant="outline" disabled={busy || dirty || !data.some((r) => r.status === "APPROVED" && !r.linkedProject)} onClick={() => setCreating(true)}>Create project</Button> : null}

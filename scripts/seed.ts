@@ -13,6 +13,7 @@ import "./_env";
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
+import { seedDefaultDepartments, seedDefaultJobRoles } from "@/lib/default-departments";
 import { getRoleByKey, syncRoles } from "@/lib/roles";
 import { passwordSchema } from "@/lib/validations/common";
 import { nextSequence, Project, Task, User } from "@/models";
@@ -38,6 +39,13 @@ async function migrate() {
   }
   await Project.collection.updateMany({ approvalMode: { $exists: false } }, { $set: { approvalMode: "DEPARTMENT", isArchived: false } });
   if (blocked.modifiedCount || numbered) console.log(`✓ Migrated ${blocked.modifiedCount} blocked task(s), numbered ${numbered} task(s)`);
+}
+
+async function reportDefaultDepartments(createdBy: mongoose.Types.ObjectId) {
+  const created = await seedDefaultDepartments(createdBy);
+  if (created) console.log(`✓ Default departments: ${created} created`);
+  const filled = await seedDefaultJobRoles();
+  if (filled) console.log(`✓ Default job roles added to ${filled} department(s)`);
 }
 
 async function main() {
@@ -80,8 +88,9 @@ async function main() {
       );
       console.log(`✓ Password reset for ${email}`);
     } else {
-      console.log(`• Super Admin ${email} already exists — nothing to do.`);
+      console.log(`• Super Admin ${email} already exists.`);
     }
+    await reportDefaultDepartments(existing._id);
     return;
   }
 
@@ -89,7 +98,7 @@ async function main() {
     throw new Error(`Employee ID ${employeeId} is already used by another account. Set SUPER_ADMIN_EMPLOYEE_ID.`);
   }
 
-  await User.create({
+  const admin = await User.create({
     name,
     email,
     employeeId,
@@ -101,6 +110,7 @@ async function main() {
   });
   console.log(`✓ Super Admin created: ${email}`);
   console.log("  Sign in and change the password from your profile page.");
+  await reportDefaultDepartments(admin._id);
 }
 
 main()

@@ -6,7 +6,7 @@ import { conflict, forbidden, notFound, unprocessable } from "@/lib/api";
 import { recordAudit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { withTransaction } from "@/lib/transaction";
-import { SERVICE_LABELS } from "@/lib/constants";
+import { serviceLabel } from "@/lib/constants";
 import type { DispatchRequirementInput } from "@/lib/validations/requirement-dispatch";
 import { ClientDepartment, ClientServiceRequirement, Department, RequirementDispatch, Task, TaskActivity, User } from "@/models";
 import type { RequirementDispatchDTO } from "@/types/dto";
@@ -50,7 +50,7 @@ export async function dispatchRequirement(user: CurrentUser, clientId: string, r
   const req: any = await ClientServiceRequirement.findOne({ _id: oid(requirementId), client: client._id, isActive: true }).lean();
   if (!req) throw notFound("Requirement not found");
   if (req.status === "NOT_PROCEEDING") throw unprocessable("This service is not proceeding");
-  const label = SERVICE_LABELS[req.serviceType as keyof typeof SERVICE_LABELS] ?? req.serviceType;
+  const label = serviceLabel(req.serviceType);
 
   const already = new Set((await RequirementDispatch.find({ requirement: req._id }).select("department").lean()).map((d: any) => String(d.department)));
   const plan: { item: DispatchRequirementInput["items"][number]; dept: any; head: any; people: any[]; taskId: Types.ObjectId }[] = [];

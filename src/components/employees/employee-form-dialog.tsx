@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import { Wand2 } from "lucide-react";
@@ -84,6 +84,19 @@ export function EmployeeFormDialog({
 
   const { data: departments, isLoading: deptLoading } = useDepartmentOptions(open);
   const { data: managers, isLoading: mgrLoading } = useEmployeeOptions({ status: "ACTIVE" }, open);
+  const departmentId = useWatch({ control, name: "department" });
+  const designation = useWatch({ control, name: "designation" });
+  const rolesOf = (id?: string | null) => departments?.find((d) => d.id === id)?.jobRoles ?? [];
+  const jobRoles = rolesOf(departmentId);
+  // A designation saved before it was picked from a list stays selectable, so editing doesn't lose it.
+  const jobRoleOptions = designation && !jobRoles.includes(designation) ? [designation, ...jobRoles] : jobRoles;
+
+  /** Job roles belong to a department, so a choice that the new department lacks is dropped. */
+  function syncDesignation(nextDepartment: string) {
+    if (nextDepartment === (employee?.department?.id ?? "")) setValue("designation", employee?.designation ?? "");
+    else if (!rolesOf(nextDepartment).includes(form.getValues("designation") ?? "")) setValue("designation", "");
+  }
+
   const managerOptions = managers?.filter((m) => m.id !== employee?.id);
 
   async function onSubmit(values: CreateEmployeeInput) {
@@ -135,9 +148,6 @@ export function EmployeeFormDialog({
           <FormRow label="Employee ID" htmlFor="employeeId" error={errors.employeeId?.message} description={isEdit ? undefined : "Leave blank to auto-generate (IBZ-0001…)"}>
             <Input id="employeeId" placeholder={isEdit ? undefined : "Auto-generated"} className="uppercase placeholder:normal-case" aria-invalid={!!errors.employeeId} {...register("employeeId")} />
           </FormRow>
-          <FormRow label="Designation" htmlFor="designation" error={errors.designation?.message}>
-            <Input id="designation" placeholder="e.g. Frontend Developer" {...register("designation")} />
-          </FormRow>
           <FormRow label="Joining date" htmlFor="joiningDate" error={errors.joiningDate?.message}>
             <Input id="joiningDate" type="date" {...register("joiningDate")} />
           </FormRow>
@@ -167,7 +177,11 @@ export function EmployeeFormDialog({
               control={control}
               name="department"
               render={({ field }) => (
-                <Select value={field.value || NONE} onValueChange={(v) => field.onChange(v === NONE ? "" : v)} disabled={deptLoading}>
+                <Select value={field.value || NONE} onValueChange={(v) => {
+                  const next = v === NONE ? "" : v;
+                  field.onChange(next);
+                  syncDesignation(next);
+                }} disabled={deptLoading}>
                   <SelectTrigger id="department" className="w-full" aria-invalid={!!errors.department}>
                     <SelectValue placeholder={deptLoading ? "Loading…" : "Select department"} />
                   </SelectTrigger>
@@ -186,6 +200,30 @@ export function EmployeeFormDialog({
               )}
             />
           </FormRow>
+
+          {jobRoles.length ? (
+            <FormRow label="Job role" htmlFor="designation" error={errors.designation?.message}>
+              <Controller
+                control={control}
+                name="designation"
+                render={({ field }) => (
+                  <Select value={field.value || NONE} onValueChange={(v) => field.onChange(v === NONE ? "" : v)}>
+                    <SelectTrigger id="designation" className="w-full" aria-invalid={!!errors.designation}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>No job role</SelectItem>
+                      {jobRoleOptions.map((r) => (
+                        <SelectItem key={r} value={r}>
+                          {r}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </FormRow>
+          ) : null}
 
           <FormRow label="Reporting manager" htmlFor="reportingManager" error={errors.reportingManager?.message} className="sm:col-span-2">
             <Controller

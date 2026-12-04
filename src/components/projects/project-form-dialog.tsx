@@ -20,7 +20,7 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { useDepartmentOptions, useEmployeeOptions } from "@/hooks/use-options";
 import { createProjectSchema, type CreateProjectInput } from "@/lib/validations/project";
-import { APPROVAL_MODE_LABELS, APPROVAL_MODES, PROJECT_STATUSES, SERVICE_LABELS, TASK_PRIORITIES, humanize } from "@/lib/constants";
+import { APPROVAL_MODE_LABELS, APPROVAL_MODES, PROJECT_STATUSES, serviceLabel, TASK_PRIORITIES, humanize } from "@/lib/constants";
 import { statusEditError } from "@/lib/handover";
 import { api, fetcher, qs } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
@@ -191,7 +191,7 @@ function ProjectFormContents({
       ]);
       const live = reqs.filter((r) => r.status !== "NOT_PROCEEDING");
       if (!getValues("name")) setValue("name", `${c.name} project`, { shouldValidate: formState.isSubmitted });
-      setValue("description", live.map((r) => `${SERVICE_LABELS[r.serviceType] ?? r.serviceType}: ${r.summary}`).join("\n").slice(0, 5000));
+      setValue("description", live.map((r) => `${serviceLabel(r.serviceType)}: ${r.summary}`).join("\n").slice(0, 5000));
       const total = live.reduce((sum, r) => sum + (r.proposedBudget ?? 0), 0);
       if (total > 0) setValue("budget", total);
       if (c.notes) setValue("notes", c.notes);

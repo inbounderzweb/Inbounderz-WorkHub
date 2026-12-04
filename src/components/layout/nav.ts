@@ -1,4 +1,4 @@
-import { Bell, Briefcase, Building2, CheckSquare, ClipboardCheck, FolderKanban, Gauge, LayoutDashboard, ListChecks, Settings, Ticket, UserCircle, Users, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Bell, Briefcase, Building2, CheckSquare, ClipboardCheck, FolderKanban, Gauge, LayoutDashboard, ListChecks, Settings, Ticket, UserCircle, Users, type LucideIcon } from "lucide-react";
 import type { Permission } from "@/lib/permissions";
 
 export type NavItem = { href: string; label: string; icon: LucideIcon; permission?: Permission };
@@ -25,6 +25,7 @@ export const NAV: NavSection[] = [
     items: [
       { href: "/employees", label: "Employees", icon: Users, permission: "employee:read" },
       { href: "/departments", label: "Departments", icon: Building2, permission: "department:read" },
+      { href: "/job-roles", label: "Job Roles", icon: BadgeCheck, permission: "department:update" },
       { href: "/workload", label: "Workload", icon: Gauge, permission: "ticket:manage" },
     ],
   },

@@ -66,6 +66,7 @@ function toDepartmentDTO(d: any, counts: Counts): DepartmentDTO {
     description: d.description ?? "",
     color: d.color ?? "#16a34a",
     status: d.status as DepartmentStatus,
+    jobRoles: d.jobRoles ?? [],
     head: toUserRef(d.head),
     teamLeaders: (d.teamLeaders ?? []).map(toUserRef).filter(Boolean),
     projectManagers: (d.projectManagers ?? []).map(toUserRef).filter(Boolean),
@@ -143,13 +144,14 @@ export async function listDepartments(
   const filter = and.length ? { $and: and } : {};
 
   if (query.all) {
-    const rows = await Department.find(filter).select("name code color status").sort({ name: 1 }).lean();
+    const rows = await Department.find(filter).select("name code color status jobRoles").sort({ name: 1 }).lean();
     return rows.map((d) => ({
       id: d._id.toString(),
       name: d.name,
       code: d.code,
       color: d.color ?? "#16a34a",
       status: d.status as DepartmentStatus,
+      jobRoles: d.jobRoles ?? [],
     }));
   }
 
@@ -276,6 +278,7 @@ export async function createDepartment(actor: CurrentUser, input: CreateInput): 
     description: input.description ?? "",
     color: input.color,
     status: input.status,
+    jobRoles: input.jobRoles,
     head: input.head ? oid(input.head) : null,
     teamLeaders,
     projectManagers: await validPms(input.projectManagers),
@@ -337,6 +340,11 @@ export async function updateDepartment(actor: CurrentUser, id: string, input: Up
     await assertUniqueNameCode(update.name as string | undefined, update.code as string | undefined, dept._id);
   }
 
+  if (input.jobRoles !== undefined && JSON.stringify(input.jobRoles) !== JSON.stringify(dept.jobRoles ?? [])) {
+    if (!can.edit) throw forbidden("Only a Super Admin can change job roles");
+    update.jobRoles = input.jobRoles;
+  }
+
   const currentHead = dept.head ? dept.head.toString() : null;
   const newHead = input.head === undefined ? currentHead : input.head || null;
   if (newHead !== currentHead) {
@@ -384,7 +392,7 @@ export async function updateDepartment(actor: CurrentUser, id: string, input: Up
     await User.updateMany({ _id: { $in: newLeaders.map(oid) }, department: null }, { $set: { department: dept._id } });
   }
 
-  const changes = diffFields(before, update, [...generalFields, "head", "teamLeaders", "projectManagers"]);
+  const changes = diffFields(before, update, [...generalFields, "jobRoles", "head", "teamLeaders", "projectManagers"]);
   await recordAudit({
     actorId: actor.id,
     action: update.head !== undefined ? "department.assign_head" : leadersChanged ? "department.assign_leaders" : "department.update",

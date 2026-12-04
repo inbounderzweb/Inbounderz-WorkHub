@@ -5,7 +5,7 @@ import type { CurrentUser } from "@/lib/auth/current-user";
 import { conflict, forbidden, notFound, unprocessable } from "@/lib/api";
 import { diffFields, recordAudit } from "@/lib/audit";
 import { withTransaction } from "@/lib/transaction";
-import type { ClientHistoryAction, RequirementStatus } from "@/lib/constants";
+import { serviceShortLabel, isCustomService, type ClientHistoryAction, type RequirementStatus } from "@/lib/constants";
 import { parseRequirement, type NormalizedRequirement } from "@/lib/clients/service-requirements";
 import type { requirementInputSchema } from "@/lib/clients/service-requirements";
 import type { requirementPatchSchema } from "@/lib/validations/handover";
@@ -14,6 +14,7 @@ import type { RequirementDTO } from "@/types/dto";
 import { iso, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { loadVisible, requireFull, touch } from "./client-core";
 import type { ClientRights } from "./client-access";
+import { assertServiceTypesOffered } from "./service-type.service";
 import { oid } from "./scope";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -49,7 +50,7 @@ function diffReq(before: any, after: any): Change {
 /** The shared audit log is readable by more roles than the client history, so amounts are masked there. */
 const maskedForAudit = (c: Change): Change => Object.fromEntries(Object.entries(c).map(([k, v]) => [k, MONEY_FIELDS.has(k) ? { from: "[restricted]", to: "[restricted]" } : v]));
 
-const label = (r: { serviceType: string; summary?: string }) => `${r.serviceType}${r.summary ? ` (${r.summary.slice(0, 60)})` : ""}`;
+const label = (r: { serviceType: string; summary?: string }) => `${isCustomService(r.serviceType) ? serviceShortLabel(r.serviceType) : r.serviceType}${r.summary ? ` (${r.summary.slice(0, 60)})` : ""}`;
 
 /* ------------------------------------------------------------------ */
 /* Mapping                                                             */
@@ -161,6 +162,7 @@ const hist = (c: RequirementContext, action: ClientHistoryAction, summary: strin
 
 /** Inserts new requirements and their history. Used by client creation and by the requirement APIs. */
 export async function insertRequirements(c: RequirementContext, items: NormalizedRequirement[]) {
+  await assertServiceTypesOffered(items.map((v) => v.serviceType), c.session);
   const created: any[] = [];
   for (const v of items) {
     const [doc] = await ClientServiceRequirement.create([{ ...docFrom(v), client: c.client._id, createdBy: oid(c.actor.id), updatedBy: null }], { session: c.session });

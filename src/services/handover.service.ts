@@ -9,7 +9,7 @@ import { hasPermission } from "@/lib/permissions";
 import { getRoleByKey } from "@/lib/roles";
 import { describeDeliverableChanges, mergeDeliverables, type DeliverableRecord } from "@/lib/deliverables";
 import { handoverTransition, requestStatusOf, teamConflicts } from "@/lib/handover";
-import { SERVICE_SHORT_LABELS, type PmAssignmentStatus, type ProjectStatus, type ServiceType } from "@/lib/constants";
+import { serviceShortLabel, type PmAssignmentStatus, type ProjectStatus } from "@/lib/constants";
 import type { CreateHandoverInput, HandoverActionInput } from "@/lib/validations/handover";
 import { Client, ClientHistory, ClientServiceRequirement, PMAssignment, Project, ProjectMember, ProjectService, User } from "@/models";
 import type { HandoverDTO, PmOptionDTO, ProjectDepartmentDTO, ProjectServiceDTO } from "@/types/dto";
@@ -190,7 +190,7 @@ export async function createHandover(user: CurrentUser, clientId: string, input:
       await ClientHistory.create([{
         client: client._id, actor: oid(user.id), action: "PROJECT_HANDOVER",
         summary: `${submit ? "Submitted" : "Drafted"} project ${project.code} (${project.name}) from ${input.services.length} approved service(s)`,
-        changes: { project: { from: null, to: project.code }, services: { from: null, to: input.services.map((s) => SERVICE_SHORT_LABELS[reqById.get(s.requirementId).serviceType as ServiceType]).join(", ") } },
+        changes: { project: { from: null, to: project.code }, services: { from: null, to: input.services.map((s) => serviceShortLabel(reqById.get(s.requirementId).serviceType)).join(", ") } },
       }], { session });
       return { project, assignment };
     });
@@ -471,7 +471,7 @@ async function revise(user: CurrentUser, project: any, current: any, client: any
   input.services.forEach((edit, i) => {
     const row = byId.get(edit.id);
     if (!row) { errors[`services.${i}.id`] = "This service is not part of the project"; return; }
-    const name = SERVICE_SHORT_LABELS[row.serviceType as ServiceType];
+    const name = serviceShortLabel(row.serviceType);
     const set: Record<string, unknown> = {};
     if (edit.confirmedScope !== undefined && edit.confirmedScope !== row.confirmedScope) { set.confirmedScope = edit.confirmedScope; changes.push(`${name}: scope updated`); }
     if (edit.deliverables !== undefined) {

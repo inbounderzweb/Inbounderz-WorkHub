@@ -1,28 +1,36 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { ChevronDown, Clapperboard, Globe, Plus, Search, Share2, TrendingUp, Trash2, X, Zap, Lock, TriangleAlert } from "lucide-react";
+import useSWR from "swr";
+import { toast } from "sonner";
+import { ChevronDown, Clapperboard, Globe, Layers, Plus, Search, Share2, TrendingUp, Trash2, X, Zap, Lock, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { FormRow } from "@/components/shared/form-row";
+import { useCurrentUser } from "@/components/providers/user-provider";
+import { api, fetcher } from "@/lib/http";
+import { handleFormError } from "@/lib/form";
+import type { ServiceTypeDTO } from "@/services/service-type.service";
 import {
   CURRENCIES,
   DEFAULT_CURRENCY,
   REQUIREMENT_STATUSES,
   REQUIREMENT_STATUS_LABELS,
-  SERVICE_LABELS,
+  MAX_SERVICE_NAME,
   SERVICE_TYPES,
+  isCustomService,
+  serviceLabel,
   type Currency,
   type RequirementStatus,
   type ServiceType,
 } from "@/lib/constants";
 import {
-  BUDGET_LABEL,
-  SERVICE_AMOUNTS,
-  SERVICE_FIELDS,
+  amountsFor,
+  budgetLabelFor,
+  fieldsFor,
   defaultConfig,
   parseRequirement,
   summarizeRequirement,
@@ -74,7 +82,7 @@ export function errorsFor(all: Record<string, string>, prefix: string, index: nu
   return Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith(head)).map(([k, v]) => [k.slice(head.length), v]));
 }
 
-const ICONS: Record<ServiceType, typeof Share2> = { SMM: Share2, SEM: Search, SEO: TrendingUp, WEBSITE: Globe, VIDEO: Clapperboard, QUICK_WORK: Zap };
+const ICONS: Partial<Record<ServiceType, typeof Share2>> = { SMM: Share2, SEM: Search, SEO: TrendingUp, WEBSITE: Globe, VIDEO: Clapperboard, QUICK_WORK: Zap };
 
 /* ------------------------------ Fields ------------------------------ */
 
@@ -155,8 +163,8 @@ function Field({ spec, value, onChange, error, disabled, id }: { spec: FieldSpec
 
 /** The configuration, money and status of one requirement. Shared by the form cards and the add/edit dialog. */
 export function RequirementFields({ draft, onChange, errors, disabled, idPrefix }: { draft: RequirementDraft; onChange: (d: RequirementDraft) => void; errors: Record<string, string>; disabled?: boolean; idPrefix: string }) {
-  const specs = SERVICE_FIELDS[draft.serviceType];
-  const amounts = SERVICE_AMOUNTS[draft.serviceType];
+  const specs = fieldsFor(draft.serviceType);
+  const amounts = amountsFor(draft.serviceType);
   const setConfig = (key: string, v: unknown) => onChange({ ...draft, config: { ...draft.config, [key]: v } });
   const groups = [...new Set(specs.filter((s) => s.group).map((s) => s.group!))];
   const flagError = (group: string) => specs.filter((s) => s.group === group).map((s) => errors[`config.${s.key}`]).find(Boolean);
@@ -196,7 +204,7 @@ export function RequirementFields({ draft, onChange, errors, disabled, idPrefix 
             <SelectContent>{CURRENCIES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
           </Select>
         </FormRow>
-        {amounts.includes("proposedBudget") ? money("proposedBudget", BUDGET_LABEL[draft.serviceType]) : null}
+        {amounts.includes("proposedBudget") ? money("proposedBudget", budgetLabelFor(draft.serviceType)) : null}
         {amounts.includes("adSpend") ? money("adSpend", "Proposed advertising spend") : null}
         {amounts.includes("agencyFee") ? money("agencyFee", "Agency / management fee") : null}
       </fieldset>
@@ -207,7 +215,7 @@ export function RequirementFields({ draft, onChange, errors, disabled, idPrefix 
 /* ------------------------------ Card and editor ------------------------------ */
 
 function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onRemove, errors, disabled }: { idPrefix: string; draft: RequirementDraft; index: number; open: boolean; onToggle: () => void; onChange: (d: RequirementDraft) => void; onRemove: () => void; errors: Record<string, string>; disabled?: boolean }) {
-  const Icon = ICONS[draft.serviceType];
+  const Icon = ICONS[draft.serviceType] ?? Layers;
   const locked = !!draft.lockedBy;
   const summary = summarizeRequirement(draft.serviceType, draft.config);
   const errorCount = Object.keys(errors).length;
@@ -219,7 +227,7 @@ function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onR
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted"><Icon className="size-4" /></span>
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
-              {SERVICE_LABELS[draft.serviceType]} <RequirementStatusBadge status={draft.status} />
+              {serviceLabel(draft.serviceType)} <RequirementStatusBadge status={draft.status} />
               {errorCount ? <span className="inline-flex items-center gap-1 text-xs font-normal text-destructive"><TriangleAlert className="size-3" /> {errorCount} to fix</span> : null}
               {locked ? <span className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground"><Lock className="size-3" /> In {draft.lockedBy}</span> : null}
             </span>
@@ -227,13 +235,36 @@ function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onR
           </span>
           <ChevronDown className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")} />
         </button>
-        {locked || disabled ? null : <Button type="button" size="icon" variant="ghost" aria-label={`Remove ${SERVICE_LABELS[draft.serviceType]} #${index + 1}`} onClick={onRemove}><Trash2 /></Button>}
+        {locked || disabled ? null : <Button type="button" size="icon" variant="ghost" aria-label={`Remove ${serviceLabel(draft.serviceType)} #${index + 1}`} onClick={onRemove}><Trash2 /></Button>}
       </div>
       <div id={`${idPrefix}-body-${draft.key}`} hidden={!open} className="border-t p-3">
         {locked ? <p className="mb-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">This requirement is part of project {draft.lockedBy}, so it can no longer be edited here.</p> : null}
         <RequirementFields draft={draft} onChange={onChange} errors={errors} disabled={disabled || locked} idPrefix={`${idPrefix}-req-${draft.key}`} />
       </div>
     </li>
+  );
+}
+
+/** Super Admin only. Not a <form>: this editor also sits inside the client form. */
+function AddServiceType({ onAdded }: { onAdded: () => void }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function create() {
+    if (name.trim().length < 2 || busy) return;
+    setBusy(true);
+    try {
+      await api("/api/service-types", { method: "POST", body: { name } });
+      setName("");
+      onAdded();
+      toast.success("Service type added");
+    } catch (err) { handleFormError(err); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div className="flex max-w-md gap-2">
+      <Input aria-label="New service type name" placeholder="New service type, e.g. Email Marketing" maxLength={MAX_SERVICE_NAME} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); create(); } }} />
+      <Button type="button" variant="outline" disabled={busy || name.trim().length < 2} onClick={create}><Plus /> Add type</Button>
+    </div>
   );
 }
 
@@ -258,24 +289,41 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
   };
   const count = (t: ServiceType) => value.filter((d) => d.serviceType === t).length;
 
+  const isAdmin = useCurrentUser().role === "SUPER_ADMIN";
+  const { data: added = [], mutate } = useSWR<ServiceTypeDTO[]>("/api/service-types", fetcher);
+  const types: ServiceType[] = [...SERVICE_TYPES, ...added.map((a) => a.type)];
+  async function removeType(type: ServiceTypeDTO) {
+    if (!window.confirm(`Delete the service type "${type.name}" for all clients? Saved requirements that use it are kept.`)) return;
+    try {
+      await api(`/api/service-types/${type.id}`, { method: "DELETE" });
+      await mutate();
+      toast.success("Service type deleted");
+    } catch (err) { handleFormError(err); }
+  }
+
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="Add a service">
-        {SERVICE_TYPES.map((t) => {
-          const Icon = ICONS[t];
+        {types.map((t) => {
+          const Icon = ICONS[t] ?? Layers;
           const n = count(t);
+          const custom = isCustomService(t) ? added.find((a) => a.type === t) : undefined;
           return (
-            <button key={t} type="button" disabled={disabled} onClick={() => add(t)} className={cn("flex items-center gap-2.5 rounded-xl border bg-card p-2.5 text-left text-sm transition-colors hover:bg-muted/60 disabled:opacity-50", n && "border-primary/40 bg-primary/5")}>
+            <div key={t} className="flex items-stretch gap-1">
+            <button type="button" disabled={disabled} onClick={() => add(t)} className={cn("flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border bg-card p-2.5 text-left text-sm transition-colors hover:bg-muted/60 disabled:opacity-50", n && "border-primary/40 bg-primary/5")}>
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted"><Icon className="size-4" /></span>
               <span className="min-w-0 flex-1 leading-tight">
-                <span className="block truncate font-medium">{SERVICE_LABELS[t].replace(/ \(.*\)/, "")}</span>
+                <span className="block truncate font-medium">{serviceLabel(t).replace(isCustomService(t) ? "" : / \(.*\)/, "")}</span>
                 <span className="text-xs text-muted-foreground">{n ? `${n} added · add another` : "Add"}</span>
               </span>
               <Plus className="size-4 shrink-0 text-muted-foreground" />
             </button>
+            {isAdmin && custom ? <Button type="button" size="icon" variant="ghost" className="self-center" aria-label={`Delete service type ${custom.name}`} onClick={() => removeType(custom)}><Trash2 /></Button> : null}
+            </div>
           );
         })}
       </div>
+      {isAdmin ? <AddServiceType onAdded={() => mutate()} /> : null}
       {value.length ? (
         <ul className="space-y-2">
           {value.map((d, i) => (

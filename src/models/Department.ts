@@ -1,5 +1,5 @@
 import { Schema, type InferSchemaType, type Types } from "mongoose";
-import { DEPARTMENT_STATUSES } from "@/lib/constants";
+import { DEPARTMENT_STATUSES, MAX_JOB_ROLE_NAME } from "@/lib/constants";
 import { defineModel } from "./_helpers";
 
 const DepartmentSchema = new Schema(
@@ -8,6 +8,8 @@ const DepartmentSchema = new Schema(
     /** Short unique code, e.g. "DEV", "SEO". */
     code: { type: String, required: true, trim: true, uppercase: true, maxlength: 12 },
     description: { type: String, trim: true, default: "", maxlength: 1000 },
+    /** Job roles offered in this department; offered as an employee's designation. */
+    jobRoles: [{ type: String, trim: true, maxlength: MAX_JOB_ROLE_NAME }],
     head: { type: Schema.Types.ObjectId, ref: "User", default: null },
     teamLeaders: [{ type: Schema.Types.ObjectId, ref: "User" }],
     /** Project Managers who triage (approve / assign) tickets raised to this department. */

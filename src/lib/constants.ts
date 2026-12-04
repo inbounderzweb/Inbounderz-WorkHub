@@ -306,8 +306,12 @@ export const MIGRATION_SOURCE_PROJECT_CLIENT = "project-client-string";
 /* ------------------------------------------------------------------ */
 
 export const SERVICE_TYPES = ["SMM", "SEM", "SEO", "WEBSITE", "VIDEO", "QUICK_WORK"] as const;
-export type ServiceType = (typeof SERVICE_TYPES)[number];
-export const SERVICE_LABELS: Record<ServiceType, string> = {
+export type BuiltinServiceType = (typeof SERVICE_TYPES)[number];
+/** Service types a Super Admin adds are stored as `CUSTOM:<name>`, so records keep their label if the type is deleted. */
+export const CUSTOM_SERVICE_PREFIX = "CUSTOM:";
+export const MAX_SERVICE_NAME = 60;
+export type ServiceType = BuiltinServiceType | `CUSTOM:${string}`;
+export const SERVICE_LABELS: Record<BuiltinServiceType, string> = {
   SMM: "Social Media Marketing (SMM)",
   SEM: "Search Engine Marketing (SEM)",
   SEO: "Search Engine Optimization (SEO)",
@@ -315,7 +319,13 @@ export const SERVICE_LABELS: Record<ServiceType, string> = {
   VIDEO: "Video Production",
   QUICK_WORK: "Quick Work",
 };
-export const SERVICE_SHORT_LABELS: Record<ServiceType, string> = { SMM: "SMM", SEM: "SEM", SEO: "SEO", WEBSITE: "Website", VIDEO: "Video", QUICK_WORK: "Quick work" };
+export const SERVICE_SHORT_LABELS: Record<BuiltinServiceType, string> = { SMM: "SMM", SEM: "SEM", SEO: "SEO", WEBSITE: "Website", VIDEO: "Video", QUICK_WORK: "Quick work" };
+export const isCustomService = (type: string): type is `CUSTOM:${string}` =>
+  type.startsWith(CUSTOM_SERVICE_PREFIX) && type.length > CUSTOM_SERVICE_PREFIX.length && type.length <= CUSTOM_SERVICE_PREFIX.length + MAX_SERVICE_NAME;
+export const isServiceType = (type: unknown): type is ServiceType =>
+  typeof type === "string" && ((SERVICE_TYPES as readonly string[]).includes(type) || isCustomService(type));
+export const serviceLabel = (type: string) => (isCustomService(type) ? type.slice(CUSTOM_SERVICE_PREFIX.length) : SERVICE_LABELS[type as BuiltinServiceType] ?? type);
+export const serviceShortLabel = (type: string) => (isCustomService(type) ? serviceLabel(type) : SERVICE_SHORT_LABELS[type as BuiltinServiceType] ?? type);
 
 /** A requirement is pre-sales information. Only APPROVED requirements can be converted into project scope. */
 export const REQUIREMENT_STATUSES = ["INTERESTED", "REQUIREMENT_COLLECTED", "QUOTED", "APPROVED", "NOT_PROCEEDING"] as const;
@@ -373,3 +383,7 @@ export const PROJECT_SERVICE_STATUSES = ["PLANNED", "IN_PROGRESS", "COMPLETED", 
 export type ProjectServiceStatus = (typeof PROJECT_SERVICE_STATUSES)[number];
 
 export const MIN_REJECTION_REASON = 10;
+
+/** Limits for the job roles listed under a department. */
+export const MAX_JOB_ROLE_NAME = 80;
+export const MAX_JOB_ROLES = 50;

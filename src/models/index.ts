@@ -27,3 +27,4 @@ export { ClientDepartment } from "./ClientDepartment";
 export { SeenItem } from "./SeenItem";
 export { RequirementDispatch } from "./RequirementDispatch";
 export { PMAssignment } from "./PMAssignment";
+export { ServiceTypeOption } from "./ServiceTypeOption";

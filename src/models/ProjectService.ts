@@ -1,5 +1,5 @@
 import { Schema, type InferSchemaType, type Types } from "mongoose";
-import { CURRENCIES, DEFAULT_CURRENCY, PROJECT_SERVICE_STATUSES, SERVICE_TYPES } from "@/lib/constants";
+import { CURRENCIES, DEFAULT_CURRENCY, PROJECT_SERVICE_STATUSES, isServiceType } from "@/lib/constants";
 import { defineModel } from "./_helpers";
 
 const DeliverableSchema = new Schema(
@@ -24,7 +24,7 @@ const ProjectServiceSchema = new Schema(
     project: { type: Schema.Types.ObjectId, ref: "Project", required: true },
     client: { type: Schema.Types.ObjectId, ref: "Client", required: true },
     requirement: { type: Schema.Types.ObjectId, ref: "ClientServiceRequirement", required: true },
-    serviceType: { type: String, enum: SERVICE_TYPES, required: true },
+    serviceType: { type: String, required: true, validate: isServiceType },
     confirmedScope: { type: String, trim: true, required: true, maxlength: 5000 },
     deliverables: { type: [DeliverableSchema], default: [] },
     currency: { type: String, enum: CURRENCIES, default: DEFAULT_CURRENCY },

@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Spinner } from "@/components/ui/spinner";
 import { FormRow } from "@/components/shared/form-row";
 import { useDepartmentOptions } from "@/hooks/use-options";
-import { CURRENCIES, SERVICE_LABELS, TASK_PRIORITIES } from "@/lib/constants";
+import { CURRENCIES, TASK_PRIORITIES, serviceLabel } from "@/lib/constants";
 import { api, ApiClientError, fetcher } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import { createHandoverSchema } from "@/lib/validations/handover";
@@ -75,7 +75,7 @@ export function CreateHandoverDialog({ client, requirements, onClose }: { client
               const checked = selected.includes(r.id);
               const error = (field: string) => errors[`services.${index}.${field}`];
               return <section key={r.id} className="space-y-3 rounded-lg border p-3">
-                <label className="flex items-center gap-2 text-sm font-medium"><Checkbox checked={checked} onCheckedChange={(v) => setSelected((ids) => v === true ? [...ids, r.id] : ids.filter((id) => id !== r.id))} />{SERVICE_LABELS[r.serviceType]} · {r.currency}</label>
+                <label className="flex items-center gap-2 text-sm font-medium"><Checkbox checked={checked} onCheckedChange={(v) => setSelected((ids) => v === true ? [...ids, r.id] : ids.filter((id) => id !== r.id))} />{serviceLabel(r.serviceType)} · {r.currency}</label>
                 <p className="text-xs text-muted-foreground">{r.summary}</p>
                 {checked ? <div className="grid gap-3 sm:grid-cols-2">
                   {error("requirementId") ? <p role="alert" className="text-sm text-destructive sm:col-span-2">{error("requirementId")}</p> : null}

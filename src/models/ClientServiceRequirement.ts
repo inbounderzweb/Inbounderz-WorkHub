@@ -1,5 +1,5 @@
 import { Schema, type InferSchemaType, type Types } from "mongoose";
-import { CURRENCIES, DEFAULT_CURRENCY, REQUIREMENT_STATUSES, SERVICE_TYPES } from "@/lib/constants";
+import { CURRENCIES, DEFAULT_CURRENCY, REQUIREMENT_STATUSES, isServiceType } from "@/lib/constants";
 import { defineModel } from "./_helpers";
 
 /**
@@ -14,7 +14,7 @@ import { defineModel } from "./_helpers";
 const ClientServiceRequirementSchema = new Schema(
   {
     client: { type: Schema.Types.ObjectId, ref: "Client", required: true },
-    serviceType: { type: String, enum: SERVICE_TYPES, required: true },
+    serviceType: { type: String, required: true, validate: isServiceType },
     status: { type: String, enum: REQUIREMENT_STATUSES, default: "INTERESTED" },
     config: { type: Schema.Types.Mixed, default: () => ({}) },
     /** One-line description derived from `config` on every write, for lists and notifications. */
