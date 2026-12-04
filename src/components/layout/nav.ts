@@ -26,7 +26,7 @@ export const NAV: NavSection[] = [
       { href: "/employees", label: "Employees", icon: Users, permission: "employee:read" },
       { href: "/departments", label: "Departments", icon: Building2, permission: "department:read" },
       { href: "/job-roles", label: "Job Roles", icon: BadgeCheck, permission: "department:update" },
-      { href: "/workload", label: "Workload", icon: Gauge, permission: "ticket:manage" },
+      { href: "/workload", label: "Workload", icon: Gauge, permission: "workload:view" },
     ],
   },
   {

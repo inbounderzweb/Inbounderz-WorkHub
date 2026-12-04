@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { format } from "date-fns";
-import { requireUser } from "@/lib/auth/current-user";
+import { requireModule } from "@/lib/auth/current-user";
 import { connectDB } from "@/lib/db";
 import { getDashboard } from "@/services/dashboard.service";
 import { PageHeader } from "@/components/shared/page-header";
@@ -20,7 +20,7 @@ function greeting(hour: number) {
 }
 
 export default async function DashboardPage() {
-  const user = await requireUser();
+  const user = await requireModule("dashboard");
   await connectDB();
   const data = await getDashboard(user);
   const now = new Date();

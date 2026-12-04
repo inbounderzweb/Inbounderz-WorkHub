@@ -6,8 +6,9 @@ import { connectDB } from "@/lib/db";
 import { getRoleById } from "@/lib/roles";
 import { hasPermission, effectivePermissions, type Permission } from "@/lib/permissions";
 import { loadPermissions } from "@/lib/permission-store";
+import { hasModule, homeHref, normaliseModules, type ModuleAccess, type ModuleKey } from "@/lib/modules";
 import type { RoleKey } from "@/lib/constants";
-import { User } from "@/models";
+import { Department, User } from "@/models";
 
 export type CurrentUser = {
   id: string;
@@ -21,6 +22,8 @@ export type CurrentUser = {
   roleLevel: number;
   permissions: Permission[];
   departmentId: string | null;
+  /** Dashboard modules this user may open; `null` = unrestricted. From the primary department. */
+  modules: ModuleAccess;
 };
 
 /**
@@ -45,6 +48,13 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const role = await getRoleById(user.role);
   if (!role) return null;
 
+  // Super Admins always see everything, so a misconfigured department can never lock out administration.
+  let modules: ModuleAccess = null;
+  if (role.key !== "SUPER_ADMIN" && user.department) {
+    const dept = await Department.findById(user.department).select("modules").lean();
+    modules = normaliseModules(dept?.modules as string[] | undefined);
+  }
+
   return {
     id: user._id.toString(),
     name: user.name,
@@ -57,6 +67,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     roleLevel: role.level,
     permissions: [...effectivePermissions(role.key)],
     departmentId: user.department ? user.department.toString() : null,
+    modules,
   };
 });
 
@@ -72,4 +83,24 @@ export async function requirePermission(permission: Permission): Promise<Current
   const user = await requireUser();
   if (!hasPermission(user.role, permission)) redirect("/forbidden");
   return user;
+}
+
+/**
+ * For pages: the user's department must give access to at least one of these modules.
+ * Off → the first module they do have (so a disabled Dashboard still lands somewhere useful
+ * after login), or the 403 screen when that is the page they asked for.
+ */
+export async function requireModule(...anyOf: ModuleKey[]): Promise<CurrentUser> {
+  const user = await requireUser();
+  if (!hasModule(user.modules, ...anyOf)) {
+    const home = homeHref(user.modules);
+    redirect(anyOf.includes("dashboard") ? home : "/forbidden?reason=module");
+  }
+  return user;
+}
+
+/** For pages: module access first, then the role permission. */
+export async function requireModulePermission(module: ModuleKey | ModuleKey[], permission: Permission): Promise<CurrentUser> {
+  await requireModule(...(Array.isArray(module) ? module : [module]));
+  return requirePermission(permission);
 }

@@ -37,6 +37,7 @@ export const PERMISSIONS = {
   "task:update-status": "Update status on own tasks",
   "ticket:create": "Raise internal tickets",
   "ticket:manage": "Manage internal tickets",
+  "workload:view": "View team workload (Project Managers: departments and projects they manage; others: their own department)",
   "daily-update:submit": "Submit daily work updates",
   // Clients. Row-level scope and field-level restriction are applied in services/client-access.ts.
   "client:read": "View clients the user is associated with (fields depend on role)",
@@ -75,8 +76,9 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Permission[]> = {
     "report:project",
     "client:read",
     "client:update",
+    "workload:view",
   ],
-  SALES_EXECUTIVE: ["department:read", "department:read-all", "project:read", "daily-update:submit", "client:read", "client:create", "client:update", "project:handover"],
+  SALES_EXECUTIVE: ["department:read", "department:read-all", "project:read", "daily-update:submit", "client:read", "client:create", "client:update", "project:handover", "workload:view"],
   DEPARTMENT_HEAD: [
     "employee:read",
     "employee:create",
@@ -93,6 +95,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Permission[]> = {
     "daily-update:submit",
     "report:department",
     "client:read",
+    "workload:view",
   ],
   TEAM_LEADER: [
     "employee:read",
@@ -104,6 +107,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Permission[]> = {
     "ticket:create",
     "daily-update:submit",
     "client:read",
+    "workload:view",
   ],
   EMPLOYEE: [
     "department:read",
@@ -113,6 +117,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Permission[]> = {
     "ticket:create",
     "daily-update:submit",
     "client:read",
+    "workload:view",
   ],
 };
 

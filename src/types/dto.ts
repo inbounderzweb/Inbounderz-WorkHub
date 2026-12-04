@@ -1,3 +1,4 @@
+import type { ModuleKey } from "@/lib/modules";
 import type {
   ApprovalMode,
   DeliverableStatus,
@@ -75,6 +76,8 @@ export type DepartmentDTO = {
   color: string;
   status: DepartmentStatus;
   jobRoles: string[];
+  /** Modules visible to this department's employees (every module when never restricted). */
+  modules: ModuleKey[];
   head: UserRef | null;
   teamLeaders: UserRef[];
   projectManagers: UserRef[];

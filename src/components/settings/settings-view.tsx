@@ -42,7 +42,7 @@ type Pending = { role: RoleOverview; permission: Permission; allowed: boolean };
 const GROUPS: { label: string; prefix: string[] }[] = [
   { label: "Employees", prefix: ["employee:"] },
   { label: "Departments", prefix: ["department:"] },
-  { label: "Projects & tasks", prefix: ["project:", "task:", "ticket:", "daily-update:"] },
+  { label: "Projects & tasks", prefix: ["project:", "task:", "ticket:", "workload:", "daily-update:"] },
   { label: "Clients", prefix: ["client:"] },
   { label: "Reports & system", prefix: ["report:", "audit:", "settings:"] },
 ];

@@ -44,7 +44,7 @@ async function main() {
     const actor = async (key: string, role: RoleKey, department: any = null): Promise<CurrentUser> => {
       const r = await getRoleByKey(role);
       const u = await User.create({ name: key, email: `${key}@example.com`, employeeId: key, role: r.id, passwordHash: "unused", status: "ACTIVE", department });
-      return { id: String(u._id), name: key, email: u.email, employeeId: key, role, roleName: r.name, roleLevel: r.level, departmentId: department ? String(department._id) : null, designation: "", avatarUrl: "", permissions: ROLE_PERMISSIONS[role] };
+      return { id: String(u._id), name: key, email: u.email, employeeId: key, role, roleName: r.name, roleLevel: r.level, departmentId: department ? String(department._id) : null, designation: "", avatarUrl: "", permissions: ROLE_PERMISSIONS[role], modules: null };
     };
     const sales = await actor("sales", "SALES_EXECUTIVE");
     const pm = await actor("pm", "PROJECT_MANAGER");

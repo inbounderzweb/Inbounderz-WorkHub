@@ -5,6 +5,7 @@ import { ZodError, type ZodType, z } from "zod";
 import { getCurrentUser, type CurrentUser } from "@/lib/auth/current-user";
 import { hasPermission, type Permission } from "@/lib/permissions";
 import { connectDB } from "@/lib/db";
+import { hasModule, type ModuleKey } from "@/lib/modules";
 
 export class ApiError extends Error {
   constructor(
@@ -76,7 +77,11 @@ export function errorResponse(err: unknown): NextResponse {
   return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
 }
 
-type HandlerOptions = { permission?: Permission };
+type HandlerOptions = {
+  permission?: Permission;
+  /** Department module access: only for endpoints that serve a single module's screen (not shared pickers). */
+  module?: ModuleKey;
+};
 
 /**
  * Wraps a Route Handler with: DB connection, authentication (from the database,
@@ -95,6 +100,7 @@ export function withAuth<Ctx>(
         return NextResponse.json({ error: "Your session has expired. Please sign in again." }, { status: 401 });
       }
       if (options.permission && !hasPermission(user.role, options.permission)) throw forbidden();
+      if (options.module && !hasModule(user.modules, options.module)) throw forbidden("Your department does not have access to this module");
       const result = await handler(req, ctx, user);
       if (result instanceof Response) return result;
       return NextResponse.json(result ?? { ok: true });

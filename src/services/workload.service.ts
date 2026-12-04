@@ -23,7 +23,7 @@ import type {
 } from "@/types/dto";
 import type { workloadEmployeesQuerySchema, workloadQuerySchema, workloadSettingsSchema } from "@/lib/validations/workload";
 import { iso } from "./mappers";
-import { oid } from "./scope";
+import { headedDepartmentIds, ledDepartmentIds, oid } from "./scope";
 import { triageDepartmentIds } from "./ticket-access";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -192,10 +192,32 @@ async function managedProjectIds(user: CurrentUser): Promise<Types.ObjectId[] | 
   return (await Project.find({ manager: oid(user.id) }).select("_id").lean()).map((p) => p._id);
 }
 
+/** Project Managers (ticket triagers) and Super Admins see who they manage; everyone else sees their own team. */
+const isManagerView = (user: CurrentUser) => user.role === "SUPER_ADMIN" || hasPermission(user.role, "ticket:manage");
+
+export function canViewWorkload(user: CurrentUser): boolean {
+  return isManagerView(user) || hasPermission(user.role, "workload:view");
+}
+
+/** Departments a non-manager's workload view covers: their own, plus any they head or lead. */
+async function teamDepartmentIds(user: CurrentUser): Promise<Types.ObjectId[]> {
+  const [headed, led] = await Promise.all([headedDepartmentIds(user.id), ledDepartmentIds(user.id)]);
+  const ids = new Set([...(user.departmentId ? [user.departmentId] : []), ...headed.map(String), ...led.map(String)]);
+  return [...ids].map(oid);
+}
+
 async function scopedUsers(user: CurrentUser, q: { department?: string; project?: string }) {
-  if (user.role !== "SUPER_ADMIN" && !hasPermission(user.role, "ticket:manage")) throw forbidden();
+  if (!canViewWorkload(user)) throw forbidden();
   const roleIds = (await Promise.all(ROLES.map((r) => getRoleByKey(r)))).map((r) => oid(r.id));
   const and: any[] = [{ status: "ACTIVE", role: { $in: roleIds } }];
+
+  if (!isManagerView(user)) {
+    // Team view: colleagues in the same department(s), and always the viewer themself.
+    and.push({ $or: [{ department: { $in: await teamDepartmentIds(user) } }, { _id: oid(user.id) }] });
+    if (q.project && isId(q.project)) throw forbidden("Project filtering is available to Project Managers");
+    if (q.department && isId(q.department)) and.push({ department: oid(q.department) });
+    return User.find({ $and: and }).select("name email avatarUrl designation employeeId department role").sort({ name: 1 }).lean();
+  }
 
   const managed = await managedProjectIds(user);
   if (managed) {
@@ -333,7 +355,8 @@ export async function workloadOverview(user: CurrentUser, q: z.output<typeof wor
     })
     .sort((x, y) => y.avgUtilization - x.avgUtilization);
 
-  const managed = await managedProjectIds(user);
+  // Project filtering is a manager tool; the team view gets no project list.
+  const managed = isManagerView(user) ? await managedProjectIds(user) : [];
   const projects = await Project.find({ ...(managed ? { _id: { $in: managed } } : {}), status: { $nin: ["COMPLETED", "CANCELLED"] }, isArchived: { $ne: true } }).select("name").sort({ name: 1 }).limit(300).lean();
 
   return {
@@ -375,9 +398,7 @@ export async function employeeWorkloadDetail(user: CurrentUser, id: string, peri
   const target: any = await User.findById(id).select("department").lean();
   if (!target) throw notFound("Employee not found");
   // Project Managers / Super Admins by scope; a Department Head may open people in the department they head.
-  const inScope = hasPermission(user.role, "ticket:manage") || user.role === "SUPER_ADMIN"
-    ? (await scopedUsers(user, {})).some((u) => u._id.toString() === id)
-    : false;
+  const inScope = canViewWorkload(user) ? (await scopedUsers(user, {})).some((u) => u._id.toString() === id) : false;
   const headed = !inScope && !!target.department && !!(await Department.exists({ _id: target.department, head: oid(user.id) }));
   if (!inScope && !headed) throw notFound("Employee not found");
 

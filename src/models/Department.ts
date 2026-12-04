@@ -1,5 +1,6 @@
 import { Schema, type InferSchemaType, type Types } from "mongoose";
 import { DEPARTMENT_STATUSES, MAX_JOB_ROLE_NAME } from "@/lib/constants";
+import { LEGACY_MODULE_KEYS, MODULE_KEYS } from "@/lib/modules";
 import { defineModel } from "./_helpers";
 
 const DepartmentSchema = new Schema(
@@ -14,6 +15,11 @@ const DepartmentSchema = new Schema(
     teamLeaders: [{ type: Schema.Types.ObjectId, ref: "User" }],
     /** Project Managers who triage (approve / assign) tickets raised to this department. */
     projectManagers: [{ type: Schema.Types.ObjectId, ref: "User" }],
+    /**
+     * Dashboard modules visible to employees of this department (see lib/modules.ts).
+     * Unset (undefined) = every module, so departments created before this field keep full access.
+     */
+    modules: { type: [{ type: String, enum: [...MODULE_KEYS, ...LEGACY_MODULE_KEYS] }], default: undefined },
     status: { type: String, enum: DEPARTMENT_STATUSES, default: "ACTIVE" },
     color: { type: String, default: "#16a34a" },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

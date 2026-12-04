@@ -10,6 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { fetcher } from "@/lib/http";
 import { hasPermission } from "@/lib/permissions";
+import { hasModule, homeHref, modulesForHref } from "@/lib/modules";
 import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
 import { NAV } from "./nav";
@@ -25,7 +26,12 @@ export function SidebarNav({ collapsed = false, onNavigate }: { collapsed?: bool
   return (
     <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4 scrollbar-thin" aria-label="Main">
       {NAV.map((section) => {
-        const items = section.items.filter((i) => !i.permission || hasPermission(user.role, i.permission));
+        const items = section.items.filter((i) => {
+          if (i.permission && !hasPermission(user.role, i.permission)) return false;
+          // Department module access: hide screens the user's department hasn't been given.
+          const modules = modulesForHref(i.href);
+          return !modules || hasModule(user.modules, ...modules);
+        });
         if (!items.length) return null;
         return (
           <div key={section.label} className="space-y-1">
@@ -86,6 +92,7 @@ export function SidebarNav({ collapsed = false, onNavigate }: { collapsed?: bool
 }
 
 export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const user = useCurrentUser();
   return (
     <aside
       className={cn(
@@ -94,7 +101,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
       )}
     >
       <div className={cn("flex h-16 items-center border-b px-4", collapsed && "justify-center px-0")}>
-        <Link href="/dashboard" aria-label="Inbounderz WorkHub home">
+        <Link href={homeHref(user.modules)} aria-label="Inbounderz WorkHub home">
           <Logo collapsed={collapsed} />
         </Link>
       </div>

@@ -16,6 +16,7 @@ export default async function DashboardLayout({ children }: LayoutProps<"/">) {
         roleName: user.roleName,
         departmentId: user.departmentId,
         permissions: user.permissions,
+        modules: user.modules,
       }}
     >
       {children}

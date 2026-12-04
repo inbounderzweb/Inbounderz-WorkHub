@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DEPARTMENT_STATUSES, MAX_JOB_ROLES, MAX_JOB_ROLE_NAME } from "@/lib/constants";
+import { MODULE_KEYS } from "@/lib/modules";
 import { objectId, optionalObjectId } from "./common";
 
 /** Field definitions without defaults, so partial (PATCH) parsing never injects values. */
@@ -23,6 +24,8 @@ const departmentFields = {
   projectManagers: z.array(objectId).max(20),
   status: z.enum(DEPARTMENT_STATUSES),
   color: z.string().regex(/^#[0-9a-f]{6}$/i, "Invalid color"),
+  /** Dashboard modules employees of this department can see. */
+  modules: z.array(z.enum(MODULE_KEYS)).max(MODULE_KEYS.length).transform((m) => MODULE_KEYS.filter((k) => m.includes(k))),
 };
 
 export const departmentBaseSchema = z.object({
@@ -33,6 +36,7 @@ export const departmentBaseSchema = z.object({
   projectManagers: departmentFields.projectManagers.optional().default([]),
   status: departmentFields.status.default("ACTIVE"),
   color: departmentFields.color.optional().default("#16a34a"),
+  modules: departmentFields.modules.optional().default([...MODULE_KEYS]),
 });
 
 export const createDepartmentSchema = departmentBaseSchema;

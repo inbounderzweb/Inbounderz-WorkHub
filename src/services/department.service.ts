@@ -7,6 +7,7 @@ import { diffFields, recordAudit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { getRoleByKey } from "@/lib/roles";
 import { hasPermission } from "@/lib/permissions";
+import { MODULE_KEYS, normaliseModules } from "@/lib/modules";
 import {
   CLOSED_TASK_STATUSES,
   OPEN_PROJECT_STATUSES,
@@ -67,6 +68,7 @@ function toDepartmentDTO(d: any, counts: Counts): DepartmentDTO {
     color: d.color ?? "#16a34a",
     status: d.status as DepartmentStatus,
     jobRoles: d.jobRoles ?? [],
+    modules: normaliseModules(d.modules) ?? [...MODULE_KEYS],
     head: toUserRef(d.head),
     teamLeaders: (d.teamLeaders ?? []).map(toUserRef).filter(Boolean),
     projectManagers: (d.projectManagers ?? []).map(toUserRef).filter(Boolean),
@@ -279,6 +281,7 @@ export async function createDepartment(actor: CurrentUser, input: CreateInput): 
     color: input.color,
     status: input.status,
     jobRoles: input.jobRoles,
+    modules: input.modules,
     head: input.head ? oid(input.head) : null,
     teamLeaders,
     projectManagers: await validPms(input.projectManagers),
@@ -345,6 +348,14 @@ export async function updateDepartment(actor: CurrentUser, id: string, input: Up
     update.jobRoles = input.jobRoles;
   }
 
+  if (input.modules !== undefined) {
+    const current = normaliseModules(dept.modules as string[] | undefined) ?? [...MODULE_KEYS];
+    if (JSON.stringify(input.modules) !== JSON.stringify(current)) {
+      if (!can.edit) throw forbidden("Only a Super Admin can change module access");
+      update.modules = input.modules;
+    }
+  }
+
   const currentHead = dept.head ? dept.head.toString() : null;
   const newHead = input.head === undefined ? currentHead : input.head || null;
   if (newHead !== currentHead) {
@@ -392,7 +403,7 @@ export async function updateDepartment(actor: CurrentUser, id: string, input: Up
     await User.updateMany({ _id: { $in: newLeaders.map(oid) }, department: null }, { $set: { department: dept._id } });
   }
 
-  const changes = diffFields(before, update, [...generalFields, "jobRoles", "head", "teamLeaders", "projectManagers"]);
+  const changes = diffFields(before, update, [...generalFields, "jobRoles", "modules", "head", "teamLeaders", "projectManagers"]);
   await recordAudit({
     actorId: actor.id,
     action: update.head !== undefined ? "department.assign_head" : leadersChanged ? "department.assign_leaders" : "department.update",

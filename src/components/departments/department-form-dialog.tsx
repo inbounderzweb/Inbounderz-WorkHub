@@ -20,7 +20,9 @@ import { api } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import { cn } from "@/lib/utils";
 import type { DepartmentDTO } from "@/types/dto";
+import { MODULE_KEYS } from "@/lib/modules";
 import { JobRolesInput } from "./job-roles-input";
+import { ModuleAccessInput } from "./module-access-input";
 
 export const DEPARTMENT_COLORS = ["#16a34a", "#0891b2", "#2563eb", "#9333ea", "#db2777", "#ea580c", "#ca8a04", "#475569"];
 
@@ -35,6 +37,7 @@ function defaults(d?: DepartmentDTO): CreateDepartmentInput {
     projectManagers: d?.projectManagers?.map((t) => t.id) ?? [],
     status: d?.status ?? "ACTIVE",
     color: d?.color ?? DEPARTMENT_COLORS[0],
+    modules: d?.modules ?? [...MODULE_KEYS],
   };
 }
 
@@ -128,6 +131,15 @@ export function DepartmentFormDialog({
               render={({ field }) => <JobRolesInput id="d-job-role" value={field.value ?? []} onChange={field.onChange} />}
             />
           </FormRow>
+          {me.role === "SUPER_ADMIN" ? (
+            <FormRow label="Module access" htmlFor="d-modules" error={e.modules?.message} description="Employees in this department only see the modules ticked here. Super Admins always see everything; My Profile is always available." className="sm:col-span-2">
+              <Controller
+                control={control}
+                name="modules"
+                render={({ field }) => <ModuleAccessInput id="d-modules" value={field.value ?? []} onChange={field.onChange} invalid={!!e.modules} />}
+              />
+            </FormRow>
+          ) : null}
           <FormRow label="Department head" htmlFor="d-head" error={e.head?.message} description="Only users with the Department Head role are listed." className="sm:col-span-2">
             <Controller
               control={control}
