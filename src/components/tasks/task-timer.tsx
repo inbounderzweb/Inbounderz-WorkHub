@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { format } from "date-fns";
-import { Pause, Play, Timer } from "lucide-react";
+import { Pause, Pencil, Play, Plus, Timer } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -10,7 +10,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { Panel } from "@/components/dashboard/panel";
 import { api, ApiClientError } from "@/lib/http";
-import type { TaskDetailDTO, TaskListItemDTO, TaskTimerDTO } from "@/types/dto";
+import type { TaskDetailDTO, TaskListItemDTO, TaskTimeLogDTO, TaskTimerDTO } from "@/types/dto";
+import { TimeEntryDialog } from "./time-entry-dialog";
 
 export function formatDuration(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -175,8 +176,10 @@ export function TimerPanel({ id, timer, canTrack, kind = "task", onChanged }: { 
   const can = { trackTime: canTrack };
   const c = useTimerControls(id, onChanged, kind);
   const { busy, send, setPauseOpen } = c;
+  // `"new"` = adding time by hand.
+  const [editing, setEditing] = useState<TaskTimeLogDTO | "new" | null>(null);
 
-  if (!can.trackTime && !timer.running && timer.totalSeconds === 0 && timer.log.length === 0) return null;
+  if (!can.trackTime && !timer.running && timer.totalSeconds === 0 && timer.log.length === 0 && !timer.canAdd) return null;
 
   return (
     <Panel title="Work timer" bodyClassName="space-y-3 p-4">
@@ -201,9 +204,12 @@ export function TimerPanel({ id, timer, canTrack, kind = "task", onChanged }: { 
         ) : null}
       </div>
 
-      {timer.log.length || timer.running ? (
+      {timer.log.length || timer.running || timer.canAdd ? (
         <div className="border-t pt-3">
-          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Time log</p>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Time log</p>
+            {timer.canAdd ? <Button variant="outline" size="sm" onClick={() => setEditing("new")}><Plus /> Add time</Button> : null}
+          </div>
           <ul className="max-h-64 space-y-2 overflow-y-auto text-sm">
             {timer.running && timer.startedAt ? (
               <li className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2">
@@ -218,12 +224,16 @@ export function TimerPanel({ id, timer, canTrack, kind = "task", onChanged }: { 
               <li key={l.id} className="rounded-lg border bg-muted/30 px-3 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono font-medium tabular-nums">{formatDuration(l.seconds)}</span>
-                  <span className="text-xs text-muted-foreground">{span(l.startedAt, l.endedAt)}</span>
+                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                    {span(l.startedAt, l.endedAt)}
+                    {l.canEdit ? <Button variant="ghost" size="xs" onClick={() => setEditing(l)}><Pencil /> Edit</Button> : null}
+                  </span>
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {l.user?.name ?? "—"} ·{" "}
-                  {l.pauseReason ? <span className="text-foreground">“{l.pauseReason}”</span> : l.endKind === "AUTO" ? "Stopped automatically" : "Stopped"}
+                  {l.pauseReason ? <span className="text-foreground">“{l.pauseReason}”</span> : l.added ? "Added by hand" : l.endKind === "AUTO" ? "Stopped automatically" : "Stopped"}
                 </p>
+                {l.added && l.pauseReason ? <p className="mt-0.5 text-xs text-amber-700">Added by hand</p> : null}
               </li>
             ))}
           </ul>
@@ -231,6 +241,7 @@ export function TimerPanel({ id, timer, canTrack, kind = "task", onChanged }: { 
       ) : null}
 
       <PauseDialog c={c} />
+      {editing ? <TimeEntryDialog url={`/api/${kind}s/${id}/timer`} entry={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={onChanged} /> : null}
       <TimerConflictDialog ticketNumber={c.conflict} busy={c.busy} onCancel={() => c.setConflict(null)} onConfirm={() => c.send("START", "", true)} />
     </Panel>
   );

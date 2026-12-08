@@ -22,6 +22,13 @@ const TimeLogSchema = new Schema(
     pauseReason: { type: String, trim: true, default: "", maxlength: 500 },
     /** PAUSED = paused manually; AUTO = stopped because the task left In Progress / was reassigned. */
     endKind: { type: String, enum: ["PAUSED", "AUTO"], default: "PAUSED" },
+    /** Set when someone corrects the times afterwards; `originalSeconds` keeps what the timer recorded. */
+    editedAt: { type: Date, default: null },
+    editedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    editReason: { type: String, trim: true, default: "", maxlength: 500 },
+    originalSeconds: { type: Number, min: 0, default: null },
+    /** Typed in by hand rather than recorded by the timer. */
+    addedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { _id: true }
 );

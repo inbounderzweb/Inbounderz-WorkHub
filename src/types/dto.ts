@@ -334,6 +334,11 @@ export type TaskTimeLogDTO = {
   seconds: number;
   pauseReason: string;
   endKind: "PAUSED" | "AUTO";
+  /** Whether the viewer may correct this entry's times. */
+  canEdit: boolean;
+  /** Added by hand; `by` is who typed it in. */
+  added: { by: UserRef | null } | null;
+  edited: { by: UserRef | null; at: string; reason: string; originalSeconds: number } | null;
 };
 
 export type TaskTimerDTO = {
@@ -345,6 +350,8 @@ export type TaskTimerDTO = {
   /** Server clock at response time, so the client can correct for clock skew. */
   serverNow: string;
   log: TaskTimeLogDTO[];
+  /** Whether the viewer may add time by hand. */
+  canAdd: boolean;
 };
 
 export type TaskDetailDTO = TaskListItemDTO & {

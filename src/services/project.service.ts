@@ -49,6 +49,7 @@ import {
 import { DEPT_REF_FIELDS, iso, toDepartmentRef, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { EMPTY_PROGRESS, progressFor } from "./progress.service";
 import { markSeen } from "./seen.service";
+import { HIDE_TIME_EDITS } from "./time-entry";
 import { oid, type Filter } from "./scope";
 import { listAttachments } from "./attachment.service";
 import { loadHandoverView } from "./handover.service";
@@ -826,7 +827,7 @@ export async function getProjectActivity(
   const { project } = await loadVisibleProject(user, id);
   const take = page * pageSize;
   const auditFilter = { entityType: "Project", entityId: project._id };
-  const taskFilter = { project: project._id };
+  const taskFilter = { project: project._id, ...HIDE_TIME_EDITS };
   const [audits, tasks, auditTotal, taskTotal] = await Promise.all([
     AuditLog.find(auditFilter).sort({ createdAt: -1 }).limit(take).populate("actor", USER_REF_FIELDS).lean(),
     TaskActivity.find(taskFilter).sort({ createdAt: -1 }).limit(take).populate("actor", USER_REF_FIELDS).populate("task", "taskNumber title").lean(),

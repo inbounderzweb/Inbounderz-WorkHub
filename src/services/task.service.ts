@@ -46,6 +46,8 @@ import {
 import { listAttachments } from "./attachment.service";
 import { DEPT_REF_FIELDS, iso, isOverdue, toDepartmentRef, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { refreshProjectProgress } from "./progress.service";
+import type { EditTimeEntryInput } from "@/lib/validations/time-entry";
+import { addTimeEntry, applyTimeEdit, findTimeEntry, toTimeLogDTO, HIDE_TIME_EDITS } from "./time-entry";
 import { markSeen } from "./seen.service";
 import { oid, type Filter } from "./scope";
 
@@ -445,6 +447,8 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
     .populate("blocker.reportedBy", USER_REF_FIELDS)
     .populate("timer.by", USER_REF_FIELDS)
     .populate("timeLog.user", USER_REF_FIELDS)
+    .populate("timeLog.editedBy", USER_REF_FIELDS)
+    .populate("timeLog.addedBy", USER_REF_FIELDS)
     .populate("checklist.doneBy", USER_REF_FIELDS)
     .lean();
 
@@ -454,7 +458,7 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
     Task.find({ parentTask: task._id }).select("taskNumber title status owner dueDate").populate("owner", USER_REF_FIELDS).sort({ createdAt: 1 }).lean(),
     Task.find({ dependencies: task._id }).select("taskNumber title status").lean(),
     TaskComment.find({ task: task._id, isDeleted: false }).sort({ createdAt: 1 }).populate("author", USER_REF_FIELDS).lean(),
-    TaskActivity.find({ task: task._id }).sort({ createdAt: -1 }).limit(100).populate("actor", USER_REF_FIELDS).lean(),
+    TaskActivity.find({ task: task._id, ...HIDE_TIME_EDITS }).sort({ createdAt: -1 }).limit(100).populate("actor", USER_REF_FIELDS).lean(),
     listAttachments(user, "Task", task._id, r.manage),
   ]);
   const unresolved = (t.dependencies ?? []).filter((d: any) => !CLOSED_TASK_STATUSES.includes(d.status)).length;
@@ -493,15 +497,8 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
       by: toUserRef(t.timer?.by),
       totalSeconds: t.timer?.totalSeconds ?? 0,
       serverNow: new Date().toISOString(),
-      log: (t.timeLog ?? []).slice(-50).reverse().map((l: any) => ({
-        id: l._id.toString(),
-        user: toUserRef(l.user),
-        startedAt: iso(l.startedAt)!,
-        endedAt: iso(l.endedAt)!,
-        seconds: l.seconds ?? 0,
-        pauseReason: l.pauseReason ?? "",
-        endKind: (l.endKind ?? "PAUSED") as "PAUSED" | "AUTO",
-      })),
+      log: (t.timeLog ?? []).slice(-50).reverse().map((l: any) => toTimeLogDTO(l, mayEditTime(ctx, t, l))),
+      canAdd: !project?.isArchived && !workApprovalPending(t) && mayAddTime(ctx, r, t),
     },
     checklistItems: (t.checklist ?? []).map((c: any) => ({
       id: c._id.toString(),
@@ -1089,6 +1086,40 @@ async function stopTimer(task: any, actorId: string, kind: "PAUSED" | "AUTO", re
   task.timer.running = false;
   task.timer.totalSeconds = total;
   return true;
+}
+
+/** Whoever created the task, and Super Admin: any entry, at any time. */
+const controlsTime = (ctx: AccessContext, task: any) => ctx.isAdmin || String(task.createdBy?._id ?? task.createdBy) === ctx.user.id;
+
+/** Plus the person who tracked the time, for their own entries. Closing the task doesn't end this. */
+function mayEditTime(ctx: AccessContext, task: any, entry: any): boolean {
+  return controlsTime(ctx, task) || String(entry.user?._id ?? entry.user) === ctx.user.id;
+}
+
+/** Hand-added time is credited to the owner, so there has to be one. */
+function mayAddTime(ctx: AccessContext, r: ReturnType<typeof roles>, task: any): boolean {
+  return !!task.owner && (r.owner || controlsTime(ctx, task));
+}
+
+const saveActualHours = (taskId: unknown, totalSeconds: number) =>
+  Task.updateOne({ _id: taskId }, { $set: { actualHours: Math.round((totalSeconds / 3600) * 100) / 100 } });
+
+export async function editTaskTime(user: CurrentUser, id: string, input: EditTimeEntryInput): Promise<void> {
+  const { ctx, task, project } = await loadTaskForUser(user, id);
+  assertWritable(project);
+  if (!input.entryId) {
+    assertWorkApproved(task);
+    if (!mayAddTime(ctx, roles(ctx, task), task)) throw forbidden("You can't add time to this task");
+    const added = await addTimeEntry(Task, task._id, task.owner, input, user.id);
+    await saveActualHours(task._id, added.totalSeconds);
+    await activity(task, user.id, "UPDATED", input.reason ? `Added time: ${input.reason}` : "Added time", null, `${added.seconds} s`);
+    return;
+  }
+  const entry = findTimeEntry(task, input.entryId);
+  if (!mayEditTime(ctx, task, entry)) throw forbidden("You can't change this time entry");
+  const { seconds, totalSeconds } = await applyTimeEdit(Task, task._id, entry, input, user.id);
+  await saveActualHours(task._id, totalSeconds);
+  await activity(task, user.id, "UPDATED", input.reason ? `Changed a time entry: ${input.reason}` : "Changed a time entry", `${entry.seconds} s`, `${seconds} s`);
 }
 
 export async function setTimer(user: CurrentUser, id: string, action: "START" | "PAUSE", reason: string): Promise<void> {

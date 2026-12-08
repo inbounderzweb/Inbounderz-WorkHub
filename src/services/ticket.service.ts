@@ -40,9 +40,11 @@ import { accumulateLoads, finalizeLoad, loadSettings, periodCapacity } from "./w
 import { cancelAutoTicketTask, ensureTicketTask, resolveWorkLink } from "./ticket-task.service";
 import { appendToQueue, ensureRanked, queuePositions, reorderAuthority } from "./ticket-queue.service";
 import { iso, toDepartmentRef, toUserRef, DEPT_REF_FIELDS, USER_REF_FIELDS } from "./mappers";
+import type { EditTimeEntryInput } from "@/lib/validations/time-entry";
+import { addTimeEntry, applyTimeEdit, findTimeEntry, toTimeLogDTO, HIDE_TIME_EDITS } from "./time-entry";
 import { markSeen } from "./seen.service";
 import { oid, type Filter } from "./scope";
-import { headedTicketDepartmentIds, ticketCan, ticketDepartments, ticketRights, ticketTriageFilter, triageDepartmentIds, triageRecipients } from "./ticket-access";
+import { headedTicketDepartmentIds, ticketCan, ticketDepartments, ticketRights, ticketTriageFilter, triageDepartmentIds, triageRecipients, type TicketRights } from "./ticket-access";
 import { hasPermission } from "@/lib/permissions";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -498,6 +500,30 @@ async function load(user: CurrentUser, id: string) {
   return { ticket, rights, can: ticketCan(rights, ticket) };
 }
 
+/** Whoever raised the ticket and Super Admin: any entry. The person who tracked it: their own. At any time. */
+function mayEditTime(rights: TicketRights, entry: any, userId: string): boolean {
+  return rights.admin || rights.requester || String(entry.user?._id ?? entry.user) === userId;
+}
+
+/** Hand-added time is credited to the assignee, so there has to be one. */
+function mayAddTime(rights: TicketRights, ticket: any): boolean {
+  return !!ticket.assignee && (rights.admin || rights.requester || rights.assignee);
+}
+
+export async function editTicketTime(user: CurrentUser, id: string, input: EditTimeEntryInput): Promise<void> {
+  const { ticket, rights } = await load(user, id);
+  if (!input.entryId) {
+    if (!mayAddTime(rights, ticket)) throw forbidden("You can't add time to this ticket");
+    const added = await addTimeEntry(Ticket, ticket._id, ticket.assignee, input, user.id);
+    await log(ticket, user.id, "UPDATED", { message: input.reason ? `Added time: ${input.reason}` : "Added time", to: `${added.seconds} s` });
+    return;
+  }
+  const entry = findTimeEntry(ticket, input.entryId);
+  if (!mayEditTime(rights, entry, user.id)) throw forbidden("You can't change this time entry");
+  const { seconds } = await applyTimeEdit(Ticket, ticket._id, entry, input, user.id);
+  await log(ticket, user.id, "UPDATED", { message: input.reason ? `Changed a time entry: ${input.reason}` : "Changed a time entry", from: `${entry.seconds} s`, to: `${seconds} s` });
+}
+
 export async function getTicket(user: CurrentUser, id: string): Promise<TicketDetailDTO> {
   const { ticket, rights, can } = await load(user, id);
   markSeen(user.id, "ticket", ticket._id);
@@ -512,9 +538,11 @@ export async function getTicket(user: CurrentUser, id: string): Promise<TicketDe
     .populate("reviewHistory.changedBy", USER_REF_FIELDS)
     .populate("timer.by", USER_REF_FIELDS)
     .populate("timeLog.user", USER_REF_FIELDS)
+    .populate("timeLog.editedBy", USER_REF_FIELDS)
+    .populate("timeLog.addedBy", USER_REF_FIELDS)
     .lean();
   const [activity, attachments] = await Promise.all([
-    TicketActivity.find({ ticket: ticket._id }).sort({ createdAt: 1 }).populate("actor", USER_REF_FIELDS).lean(),
+    TicketActivity.find({ ticket: ticket._id, ...HIDE_TIME_EDITS }).sort({ createdAt: 1 }).populate("actor", USER_REF_FIELDS).lean(),
     listAttachments(user, "Ticket", ticket._id, rights.triager),
   ]);
   // The assignee only ever sees the work itself, never the requester's staffing hint.
@@ -564,15 +592,8 @@ export async function getTicket(user: CurrentUser, id: string): Promise<TicketDe
       by: toUserRef(t.timer?.by),
       totalSeconds: t.timer?.totalSeconds ?? 0,
       serverNow: new Date().toISOString(),
-      log: [...(t.timeLog ?? [])].reverse().map((l: any) => ({
-        id: l._id.toString(),
-        user: toUserRef(l.user),
-        startedAt: iso(l.startedAt)!,
-        endedAt: iso(l.endedAt)!,
-        seconds: l.seconds ?? 0,
-        pauseReason: l.pauseReason ?? "",
-        endKind: l.endKind ?? "PAUSED",
-      })),
+      log: [...(t.timeLog ?? [])].reverse().map((l: any) => toTimeLogDTO(l, mayEditTime(rights, l, user.id))),
+      canAdd: mayAddTime(rights, t),
     },
     activity: activity.map(
       (a: any): TicketActivityDTO => ({
