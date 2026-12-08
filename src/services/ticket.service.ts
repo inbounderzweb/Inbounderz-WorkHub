@@ -396,7 +396,7 @@ export async function listReviews(user: CurrentUser, query: ReviewQueueQuery): P
   const and: Filter[] = [{ reviewStatus: { $in: ["PENDING", "CHANGES_REQUESTED", "APPROVED"] } }, { status: { $ne: "DRAFT" } }];
   if (!admin) {
     const visible: Filter[] = [{ assignedReviewer: me }, { coReviewers: me }, { assignedReviewer: null, createdBy: me }];
-    if (hasPermission(user.role, "ticket:manage")) visible.push(await ticketTriageFilter(user));
+    if (hasPermission(user, "ticket:manage")) visible.push(await ticketTriageFilter(user));
     and.push({ $or: visible });
   }
   if (query.filter === "pending") and.push({ reviewStatus: "PENDING" });
@@ -1177,12 +1177,12 @@ async function scopeFilter(user: CurrentUser, query: ListQuery): Promise<Filter>
       return { assignee: me, status: { $ne: "DRAFT" } };
     case "employee": {
       // A manager looking at one employee's queue. Project Managers only see the tickets they triage.
-      if (!hasPermission(user.role, "ticket:manage")) throw forbidden();
+      if (!hasPermission(user, "ticket:manage")) throw forbidden();
       if (!/^[a-f\d]{24}$/i.test(query.assignee)) throw unprocessable("Pick an employee", { assignee: "Required" });
       return { $and: [{ assignee: oid(query.assignee), status: { $ne: "DRAFT" } }, await ticketTriageFilter(user)] };
     }
     case "queue": {
-      if (!hasPermission(user.role, "ticket:manage")) throw forbidden();
+      if (!hasPermission(user, "ticket:manage")) throw forbidden();
       return { ...(await ticketTriageFilter(user)), status: { $ne: "DRAFT" } };
     }
     case "department": {
@@ -1241,6 +1241,25 @@ export async function listTickets(user: CurrentUser, query: ListQuery): Promise<
   return paginate(items, total, query.page, query.pageSize);
 }
 
+/**
+ * Tickets linked to a project or a task. The same people see each ticket as on the ticket page itself
+ * (see `ticketRights`), so listing them under the work never widens access.
+ */
+export async function listWorkTickets(user: CurrentUser, link: { project?: string; task?: string }): Promise<TicketDTO[]> {
+  const me = oid(user.id);
+  const and: Filter[] = [link.task ? { task: oid(link.task) } : { project: oid(link.project!) }];
+  if (user.role === "SUPER_ADMIN") {
+    and.push({ $or: [{ status: { $ne: "DRAFT" } }, { createdBy: me }] });
+  } else {
+    const headed = await headedTicketDepartmentIds(user);
+    const involved: Filter[] = [{ assignee: me }, { assignedReviewer: me }, { coReviewers: me }, await ticketTriageFilter(user)];
+    if (headed.length) involved.push({ targetDepartment: { $in: headed } }, { requestingDepartment: { $in: headed } }, { additionalDepartments: { $in: headed } });
+    and.push({ $or: [{ createdBy: me }, { status: { $ne: "DRAFT" }, $or: involved }] });
+  }
+  const rows: any[] = await POPULATE(Ticket.find({ $and: and }).sort({ createdAt: -1 }).limit(200)).lean();
+  return rows.map(toDTO);
+}
+
 export async function ticketSummary(user: CurrentUser): Promise<TicketSummaryDTO> {
   void sweepDeadlines();
   const me = oid(user.id);
@@ -1268,7 +1287,7 @@ export async function ticketSummary(user: CurrentUser): Promise<TicketSummaryDTO
   ]);
 
   let queue: TicketSummaryDTO["queue"] = null;
-  if (hasPermission(user.role, "ticket:manage")) {
+  if (hasPermission(user, "ticket:manage")) {
     const f = await ticketTriageFilter(user);
     const [pa, ur, cl, un, od] = await Promise.all([
       count({ ...f, status: "PENDING_APPROVAL" }),
@@ -1342,7 +1361,7 @@ export async function departmentPeople(departmentId: string) {
  * estimated hours against capacity). Project Managers see their departments; Super Admins see all.
  */
 export async function teamWorkload(user: CurrentUser): Promise<TeamWorkloadDTO[]> {
-  if (!hasPermission(user.role, "ticket:manage")) throw forbidden();
+  if (!hasPermission(user, "ticket:manage")) throw forbidden();
   const ids = await triageDepartmentIds(user);
   const departments = await Department.find({ status: "ACTIVE", ...(ids ? { _id: { $in: ids } } : {}) }).select("name").sort({ name: 1 }).lean();
   const perDepartment = await Promise.all(departments.map(async (d) => (await departmentWorkload(d._id.toString())).map((r) => ({ ...r, department: d.name }))));

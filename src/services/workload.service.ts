@@ -193,10 +193,10 @@ async function managedProjectIds(user: CurrentUser): Promise<Types.ObjectId[] | 
 }
 
 /** Project Managers (ticket triagers) and Super Admins see who they manage; everyone else sees their own team. */
-const isManagerView = (user: CurrentUser) => user.role === "SUPER_ADMIN" || hasPermission(user.role, "ticket:manage");
+const isManagerView = (user: CurrentUser) => user.role === "SUPER_ADMIN" || hasPermission(user, "ticket:manage");
 
 export function canViewWorkload(user: CurrentUser): boolean {
-  return isManagerView(user) || hasPermission(user.role, "workload:view");
+  return isManagerView(user) || hasPermission(user, "workload:view");
 }
 
 /** Departments a non-manager's workload view covers: their own, plus any they head or lead. */

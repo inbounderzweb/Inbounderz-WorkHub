@@ -687,6 +687,8 @@ export type ClientDTO = {
   clientCode: string;
   name: string;
   status: import("@/lib/constants").ClientStatus;
+  /** Why it is a draft (FULL viewers). */
+  statusNote?: string;
   businessCategory: string;
   website: string;
   viewLevel: import("@/lib/constants").ClientViewLevel;
@@ -930,4 +932,40 @@ export type RequirementDispatchDTO = {
   startDate: string | null;
   deadline: string | null;
   priority: TaskPriority;
+};
+
+export type UserAccessRowDTO = {
+  id: string;
+  name: string;
+  email: string;
+  employeeId: string;
+  role: RoleRef | null;
+  department: DepartmentRef | null;
+  status: UserStatus;
+  /** Individual settings in force right now. */
+  customCount: number;
+};
+
+export type UserAccessListDTO = Paginated<UserAccessRowDTO> & {
+  summary: { employees: number; roles: number; customUsers: number; recentChanges: number };
+};
+
+export type UserPermissionDTO = {
+  key: string;
+  label: string;
+  allowed: boolean;
+  inRole: boolean;
+  source: "ROLE" | "GRANTED" | "RESTRICTED" | "NONE";
+  editable: boolean;
+  note: string | null;
+  override: { reason: string; grantedBy: string; expiresAt: string | null } | null;
+};
+
+export type UserAccessDetailDTO = Omit<UserAccessRowDTO, "customCount"> & {
+  projects: string[];
+  heads: string[];
+  leads: string[];
+  /** Screens their department allows; null = unrestricted. */
+  modules: string[] | null;
+  permissions: UserPermissionDTO[];
 };

@@ -97,7 +97,7 @@ export async function appendToQueue(ticketId: any, assigneeId: string) {
 /** Which tickets the viewer may reorder, without a database hit per row. */
 export async function reorderAuthority(user: CurrentUser): Promise<(t: any) => boolean> {
   if (user.role === "SUPER_ADMIN") return () => true;
-  if (!hasPermission(user.role, "ticket:manage")) return () => false;
+  if (!hasPermission(user, "ticket:manage")) return () => false;
   const departments = new Set(((await triageDepartmentIds(user)) ?? []).map(String));
   return (t) => (t.projectManager ? s(t.projectManager) === user.id : departments.has(s(t.targetDepartment)));
 }

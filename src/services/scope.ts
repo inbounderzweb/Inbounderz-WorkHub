@@ -27,7 +27,7 @@ export async function ledDepartmentIds(userId: string): Promise<Types.ObjectId[]
  */
 export async function visibleDepartmentIds(user: CurrentUser): Promise<Types.ObjectId[] | null> {
   // "See every department" is a permission (editable in Settings), so granting it to any role widens the list.
-  if (hasPermission(user.role, "department:read-all")) return null;
+  if (hasPermission(user, "department:read-all")) return null;
   switch (user.role) {
     case "DEPARTMENT_HEAD": {
       const ids = await headedDepartmentIds(user.id);
@@ -61,7 +61,7 @@ export async function employeeVisibilityFilter(user: CurrentUser): Promise<Filte
   // Company directory, needed to staff projects.
   if (user.role === "SUPER_ADMIN" || user.role === "PROJECT_MANAGER") return {};
 
-  const depts = hasPermission(user.role, "employee:read") && user.departmentId ? [oid(user.departmentId)] : [];
+  const depts = hasPermission(user, "employee:read") && user.departmentId ? [oid(user.departmentId)] : [];
   const or: Filter[] = [{ _id: self }];
   if (user.role === "DEPARTMENT_HEAD" || user.role === "TEAM_LEADER") {
     depts.push(...(await (user.role === "DEPARTMENT_HEAD" ? headedDepartmentIds : ledDepartmentIds)(user.id)));

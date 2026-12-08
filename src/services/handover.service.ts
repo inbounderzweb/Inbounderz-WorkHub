@@ -42,8 +42,8 @@ const toOption = (u: any): PmOptionDTO => ({ id: String(u._id), name: u.name, em
 export async function listPmOptions(user: CurrentUser): Promise<{ pms: PmOptionDTO[]; coordinators: PmOptionDTO[] }> {
   // Anyone who can open the client form may pick the Project Manager who reviews a client. The wider
   // coordinator list (delivery staff with emails) is only for people who can start a handover.
-  if (!hasPermission(user.role, "client:read") && !hasPermission(user.role, "client:create") && !hasPermission(user.role, "project:handover")) throw forbidden();
-  const withCoordinators = hasPermission(user.role, "project:handover");
+  if (!hasPermission(user, "client:read") && !hasPermission(user, "client:create") && !hasPermission(user, "project:handover")) throw forbidden();
+  const withCoordinators = hasPermission(user, "project:handover");
   const [pmRole, ...others] = await Promise.all(["PROJECT_MANAGER", "DEPARTMENT_HEAD", "TEAM_LEADER", "EMPLOYEE"].map((k) => getRoleByKey(k as never)));
   const [pms, coordinators] = await Promise.all([
     User.find({ role: oid(pmRole.id), status: "ACTIVE" }).select("name email avatarUrl employeeId").sort({ name: 1 }).lean(),
@@ -95,13 +95,13 @@ async function adminIds(): Promise<string[]> {
 
 /** Sales (the client's owner) or an Admin. A PM can never start a handover for themselves. */
 function canHandOver(user: CurrentUser, client: { salesOwner?: unknown }): boolean {
-  if (!hasPermission(user.role, "project:handover")) return false;
+  if (!hasPermission(user, "project:handover")) return false;
   const rights = clientRights(user, client);
   return rights.level === "FULL" && rights.editRestricted;
 }
 
 export async function createHandover(user: CurrentUser, clientId: string, input: CreateHandoverInput): Promise<{ projectId: string; code: string; status: ProjectStatus }> {
-  if (!hasPermission(user.role, "project:handover")) throw forbidden();
+  if (!hasPermission(user, "project:handover")) throw forbidden();
   const client: any = await Client.findById(clientId).lean();
   if (!client || !canHandOver(user, client)) throw notFound("Client not found");
   if (client.status === "ARCHIVED") throw unprocessable("This client is archived. Reactivate it before starting a project.");
@@ -266,7 +266,7 @@ export async function loadHandoverView(user: CurrentUser, project: any): Promise
   const departmentRequests = seesAllDepartments ? allDepartments : allDepartments.filter((d) => d.department.id === user.departmentId || d.head?.user.id === user.id || d.assignees.some((a) => a.id === user.id));
   if (!current) return { handover: null, services: services.map((s) => toServiceDTO(s, money)), departmentRequests, clientRef };
 
-  const nominator = hasPermission(user.role, "project:handover") && canHandOver(user, client ?? {});
+  const nominator = hasPermission(user, "project:handover") && canHandOver(user, client ?? {});
   const myPmTurn = current.status === "PENDING" && user.role === "PROJECT_MANAGER" && String(current.primaryPm?._id ?? "") === user.id;
   const handover: HandoverDTO = {
     assignmentId: String(current._id), status: current.status,
@@ -288,7 +288,7 @@ export async function loadHandoverView(user: CurrentUser, project: any): Promise
 }
 
 export async function getHandover(user: CurrentUser, projectId: string) {
-  if (!hasPermission(user.role, "project:read")) throw forbidden();
+  if (!hasPermission(user, "project:read")) throw forbidden();
   const project: any = await Project.findById(projectId).lean();
   if (!project || !canViewProject(await accessContext(user), project)) throw notFound("Project not found");
   return loadHandoverView(user, project);
@@ -299,7 +299,7 @@ export async function getHandover(user: CurrentUser, projectId: string) {
 /* ------------------------------------------------------------------ */
 
 async function loadForAction(user: CurrentUser, projectId: string) {
-  if (!hasPermission(user.role, "project:read")) throw forbidden();
+  if (!hasPermission(user, "project:read")) throw forbidden();
   const project: any = await Project.findById(projectId).lean();
   if (!project || !canViewProject(await accessContext(user), project)) throw notFound("Project not found");
   const current: any = await PMAssignment.findOne({ project: project._id, isCurrent: true }).lean();
@@ -425,10 +425,10 @@ async function accept(user: CurrentUser, project: any, current: any, client: any
     const p = await Project.findOneAndUpdate({ _id: project._id, status: "HANDOVER_PENDING", manager: null }, { $set: { manager: oid(user.id), status: t.project } }, { session, returnDocument: "after" });
     if (!p) throw conflict("This project already has an owner");
     await handoverHistory(user, project, current, t.project, session);
-    // Approval is what onboards the client: a prospect becomes an active client.
-    const onboarded = await Client.updateOne({ _id: current.client, status: "PROSPECT" }, { $set: { status: "ACTIVE", updatedBy: oid(user.id) } }, { session });
-    if (onboarded.modifiedCount) {
-      await ClientHistory.create([{ client: current.client, actor: oid(user.id), action: "PROJECT_HANDOVER", summary: `Client onboarded: ${user.name} approved ${project.code}`, changes: { status: { from: "PROSPECT", to: "ACTIVE" } } }], { session });
+    // Approval is what onboards the client: an unapproved client becomes an active one.
+    const onboarded = await Client.findOneAndUpdate({ _id: current.client, status: { $in: ["PROSPECT", "DRAFT"] } }, { $set: { status: "ACTIVE", statusNote: "", updatedBy: oid(user.id) } }, { session });
+    if (onboarded) {
+      await ClientHistory.create([{ client: current.client, actor: oid(user.id), action: "PROJECT_HANDOVER", summary: `Client onboarded: ${user.name} approved ${project.code}`, changes: { status: { from: onboarded.status, to: "ACTIVE" } } }], { session });
     }
 
     await syncManagerMembership(project._id, oid(user.id), user.id, session);

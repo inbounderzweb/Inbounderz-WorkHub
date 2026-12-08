@@ -54,7 +54,7 @@ export async function ticketRights(user: CurrentUser, t: TicketLike): Promise<Ti
   const target = depts.find((d) => d._id.toString() === s(t.targetDepartment));
   const triager =
     admin ||
-    (hasPermission(user.role, "ticket:manage") && (t.projectManager
+    (hasPermission(user, "ticket:manage") && (t.projectManager
       ? s(t.projectManager) === user.id
       : !!target?.projectManagers?.some((p) => p.toString() === user.id)));
   const head = depts.some((d) => d.head?.toString() === user.id);
@@ -74,7 +74,7 @@ export function ticketDepartments(t: { targetDepartment: any; additionalDepartme
 
 export async function triageDepartmentIds(user: CurrentUser): Promise<Types.ObjectId[] | null> {
   if (user.role === "SUPER_ADMIN") return null;
-  if (!hasPermission(user.role, "ticket:manage")) return [];
+  if (!hasPermission(user, "ticket:manage")) return [];
   const rows = await Department.find({ projectManagers: oid(user.id) }).select("_id").lean();
   return rows.map((r) => r._id);
 }
@@ -87,7 +87,7 @@ export async function headedTicketDepartmentIds(user: CurrentUser): Promise<Type
 /** Directly routed tickets plus department tickets that have no selected reviewer. */
 export async function ticketTriageFilter(user: CurrentUser): Promise<Filter> {
   if (user.role === "SUPER_ADMIN") return {};
-  if (!hasPermission(user.role, "ticket:manage")) return { _id: { $in: [] } };
+  if (!hasPermission(user, "ticket:manage")) return { _id: { $in: [] } };
   const departments = await triageDepartmentIds(user);
   return { $or: [
     { projectManager: oid(user.id) },

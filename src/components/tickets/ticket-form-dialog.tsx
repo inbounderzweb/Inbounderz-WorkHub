@@ -48,6 +48,7 @@ export function TicketFormDialog({
   onOpenChange,
   ticket,
   initialTask,
+  initialProject,
   onSaved,
 }: {
   open: boolean;
@@ -55,13 +56,15 @@ export function TicketFormDialog({
   ticket?: TicketDetailDTO;
   /** Raise the ticket from this task: it is linked automatically and the project/task pickers are hidden. */
   initialTask?: { id: string; label: string };
+  /** Raise the ticket from this project: it is preselected. */
+  initialProject?: string;
   onSaved?: (t: Pick<TicketDTO, "id">) => void;
 }) {
   const me = useCurrentUser();
   const isEdit = !!ticket;
   const [linkDraft, setLinkDraft] = useState("");
   const [linkError, setLinkError] = useState<string | null>(null);
-  const form = useForm<CreateTicketInput>({ resolver: zodResolver(createTicketSchema) as never, defaultValues: { ...defaults(ticket), ...(initialTask ? { task: initialTask.id } : {}) } });
+  const form = useForm<CreateTicketInput>({ resolver: zodResolver(createTicketSchema) as never, defaultValues: { ...defaults(ticket), ...(initialProject ? { project: initialProject } : {}), ...(initialTask ? { task: initialTask.id } : {}) } });
   const { register, handleSubmit, control, formState, reset, setError, setValue } = form;
   const e = formState.errors;
   const [target, referenceLinks, extraDepartments, projectId] = useWatch({ control, name: ["targetDepartment", "referenceLinks", "additionalDepartments", "project"] });
@@ -70,12 +73,12 @@ export function TicketFormDialog({
 
   useEffect(() => {
     if (open) {
-      reset({ ...defaults(ticket), ...(initialTask ? { task: initialTask.id } : {}) });
+      reset({ ...defaults(ticket), ...(initialProject ? { project: initialProject } : {}), ...(initialTask ? { task: initialTask.id } : {}) });
       // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the draft when opening the dialog
       setLinkDraft("");
       setLinkError(null);
     }
-  }, [open, ticket, initialTask, reset]);
+  }, [open, ticket, initialTask, initialProject, reset]);
 
   const { data: allDepartments, isLoading: deptsLoading } = useTaskDepartmentOptions(open);
   const departments = (allDepartments ?? []).filter((d) => d.status === "ACTIVE");

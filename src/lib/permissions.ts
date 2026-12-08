@@ -136,14 +136,17 @@ export function effectivePermissions(role: RoleKey): readonly Permission[] {
   return globalThis.__rolePerms?.[role] ?? ROLE_PERMISSIONS[role] ?? [];
 }
 
-/** Installs the effective permissions (server: loaded from MongoDB; browser: the signed-in user's own role). */
+/** Installs each role's permissions as loaded from MongoDB. Server only: never put one person's permissions here. */
 export function setRuntimePermissions(map: Partial<Record<RoleKey, readonly Permission[]>>): void {
   globalThis.__rolePerms = { ...globalThis.__rolePerms, ...map };
 }
 
-export function hasPermission(role: RoleKey | undefined | null, permission: Permission): boolean {
-  if (!role) return false;
-  return effectivePermissions(role).includes(permission);
+/**
+ * Does this signed-in person hold the permission? `user.permissions` is resolved per person on every request
+ * (role permissions plus their individual grants and restrictions), so never decide from the role alone.
+ */
+export function hasPermission(user: { permissions: readonly Permission[] } | null | undefined, permission: Permission): boolean {
+  return !!user && user.permissions.includes(permission);
 }
 
 /**

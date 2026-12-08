@@ -17,6 +17,8 @@ import type {
 import { Department, nextSequence, ProjectMember, Task, User } from "@/models";
 import type { EmployeeDetailDTO, EmployeeDTO, EmployeeOptionDTO, Paginated } from "@/types/dto";
 import { employeeVisibilityFilter, includesId, managedDepartmentIds, oid, type Filter } from "./scope";
+import { markSeen } from "./seen.service";
+import { removeGrantsOnRoleChange } from "./user-access.service";
 import { DEPT_REF_FIELDS, iso, toDepartmentRef, toTaskSummary, toUserRef, USER_REF_FIELDS } from "./mappers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -60,7 +62,7 @@ type TargetLike = { _id: Types.ObjectId; role: Types.ObjectId; department?: Type
 /** Can `actor` edit/activate the given employee? */
 async function canManage(actor: CurrentUser, target: TargetLike): Promise<boolean> {
   if (actor.role === "SUPER_ADMIN") return true;
-  if (!hasPermission(actor.role, "employee:update")) return false;
+  if (!hasPermission(actor, "employee:update")) return false;
   if (target._id.toString() === actor.id) return false; // self-service goes through /profile
   const targetRole = await getRoleById(target.role);
   if (!targetRole || !ASSIGNABLE_ROLES[actor.role].includes(targetRole.key)) return false;
@@ -189,7 +191,7 @@ export async function listEmployees(
 
 export async function getEmployee(actor: CurrentUser, id: string): Promise<EmployeeDetailDTO> {
   const isSelf = id === actor.id;
-  if (!isSelf && !hasPermission(actor.role, "employee:read")) throw forbidden();
+  if (!isSelf && !hasPermission(actor, "employee:read")) throw forbidden();
 
   const filter = isSelf ? { _id: oid(id) } : { $and: [{ _id: oid(id) }, await employeeVisibilityFilter(actor)] };
   const user = await User.findOne(filter)
@@ -197,6 +199,7 @@ export async function getEmployee(actor: CurrentUser, id: string): Promise<Emplo
     .populate("reportingManager", USER_REF_FIELDS)
     .lean();
   if (!user) throw notFound("Employee not found");
+  if (!isSelf) markSeen(actor.id, "employee", user._id);
 
   const self = user._id;
   const now = new Date();
@@ -235,8 +238,8 @@ export async function getEmployee(actor: CurrentUser, id: string): Promise<Emplo
     can: {
       edit: manageable,
       changeRole: manageable && !isSelf && ASSIGNABLE_ROLES[actor.role].length > 0,
-      changeStatus: manageable && !isSelf && hasPermission(actor.role, "employee:status"),
-      resetPassword: !isSelf && hasPermission(actor.role, "employee:reset-password"),
+      changeStatus: manageable && !isSelf && hasPermission(actor, "employee:status"),
+      resetPassword: !isSelf && hasPermission(actor, "employee:reset-password"),
     },
   };
 }
@@ -246,7 +249,7 @@ export async function getEmployee(actor: CurrentUser, id: string): Promise<Emplo
 /* ------------------------------------------------------------------ */
 
 export async function createEmployee(actor: CurrentUser, input: CreateInput): Promise<EmployeeDTO> {
-  if (!hasPermission(actor.role, "employee:create")) throw forbidden();
+  if (!hasPermission(actor, "employee:create")) throw forbidden();
   if (!ASSIGNABLE_ROLES[actor.role].includes(input.role)) {
     throw forbidden(`You cannot create users with the ${roleName(input.role)} role`);
   }
@@ -419,6 +422,7 @@ export async function updateEmployee(actor: CurrentUser, id: string, input: Upda
   });
 
   if (newRoleKey) {
+    await removeGrantsOnRoleChange(actor, target);
     await notify({
       recipients: [target._id],
       actorId: actor.id,
@@ -455,7 +459,7 @@ export async function updateEmployee(actor: CurrentUser, id: string, input: Upda
 }
 
 async function assertCanChangeStatus(actor: CurrentUser, target: TargetLike, status: UserStatus) {
-  if (!hasPermission(actor.role, "employee:status")) throw forbidden();
+  if (!hasPermission(actor, "employee:status")) throw forbidden();
   if (target._id.toString() === actor.id) throw forbidden("You cannot change your own account status");
   if (status === "INACTIVE") {
     const role = await getRoleById(target.role);
@@ -494,10 +498,15 @@ export async function setEmployeeStatus(actor: CurrentUser, id: string, status: 
 }
 
 export async function adminResetPassword(actor: CurrentUser, id: string, password: string): Promise<void> {
-  if (!hasPermission(actor.role, "employee:reset-password")) throw forbidden();
+  if (!hasPermission(actor, "employee:reset-password")) throw forbidden();
   if (id === actor.id) throw forbidden("Use your profile page to change your own password");
-  const target = await User.findById(id).select("name sessionVersion");
+  const target = await User.findById(id).select("name sessionVersion role");
   if (!target) throw notFound("Employee not found");
+  // Someone granted this permission must not be able to take over a more privileged account.
+  if (actor.role !== "SUPER_ADMIN") {
+    const targetRole = await getRoleById(target.role);
+    if (!targetRole || !ASSIGNABLE_ROLES[actor.role].includes(targetRole.key)) throw forbidden("You can't reset this account's password");
+  }
 
   await User.updateOne(
     { _id: target._id },

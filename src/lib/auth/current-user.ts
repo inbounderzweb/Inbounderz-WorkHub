@@ -6,9 +6,10 @@ import { connectDB } from "@/lib/db";
 import { getRoleById } from "@/lib/roles";
 import { hasPermission, effectivePermissions, type Permission } from "@/lib/permissions";
 import { loadPermissions } from "@/lib/permission-store";
+import { applyOverrides } from "@/lib/access-rules";
 import { hasModule, homeHref, normaliseModules, type ModuleAccess, type ModuleKey } from "@/lib/modules";
 import type { RoleKey } from "@/lib/constants";
-import { Department, User } from "@/models";
+import { Department, User, UserPermissionOverride } from "@/models";
 
 export type CurrentUser = {
   id: string;
@@ -55,6 +56,9 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     modules = normaliseModules(dept?.modules as string[] | undefined);
   }
 
+  // Read on every request, so a grant, restriction or expiry applies at once.
+  const overrides = role.key === "SUPER_ADMIN" ? [] : await UserPermissionOverride.find({ user: user._id }).select("permission effect expiresAt").lean();
+
   return {
     id: user._id.toString(),
     name: user.name,
@@ -65,7 +69,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     role: role.key,
     roleName: role.name,
     roleLevel: role.level,
-    permissions: [...effectivePermissions(role.key)],
+    permissions: applyOverrides(role.key, effectivePermissions(role.key), overrides),
     departmentId: user.department ? user.department.toString() : null,
     modules,
   };
@@ -81,7 +85,7 @@ export async function requireUser(): Promise<CurrentUser> {
 /** For pages: render the 403 screen if the permission is missing. */
 export async function requirePermission(permission: Permission): Promise<CurrentUser> {
   const user = await requireUser();
-  if (!hasPermission(user.role, permission)) redirect("/forbidden");
+  if (!hasPermission(user, permission)) redirect("/forbidden");
   return user;
 }
 

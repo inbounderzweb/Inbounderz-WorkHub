@@ -73,7 +73,7 @@ async function loadProjectOr404(id: string) {
 }
 
 async function loadVisibleProject(user: CurrentUser, id: string) {
-  if (!hasPermission(user.role, "project:read")) throw forbidden();
+  if (!hasPermission(user, "project:read")) throw forbidden();
   const ctx = await accessContext(user);
   const project = await loadProjectOr404(id);
   if (!canViewProject(ctx, project)) throw notFound("Project not found");
@@ -176,7 +176,7 @@ export async function listProjects(
   user: CurrentUser,
   query: ListQuery
 ): Promise<Paginated<ProjectDTO> | ProjectOptionDTO[]> {
-  if (!hasPermission(user.role, "project:read")) throw forbidden();
+  if (!hasPermission(user, "project:read")) throw forbidden();
   const ctx = await accessContext(user);
   const and: Filter[] = [projectVisibilityFilter(ctx)];
   if (query.archived === "only") and.push({ isArchived: true });
@@ -201,11 +201,11 @@ export async function listProjects(
       departments: (p.departments as any[]).map(toDepartmentRef).filter(Boolean) as ProjectOptionDTO["departments"],
       approvalMode: (p.approvalMode ?? "DEPARTMENT") as ApprovalMode,
       taskDepartments:
-        p.isArchived || ["COMPLETED", "CANCELLED"].includes(p.status) || !hasPermission(user.role, "task:manage")
+        p.isArchived || ["COMPLETED", "CANCELLED"].includes(p.status) || !hasPermission(user, "task:manage")
           ? []
           : taskCreationDepartments(ctx, { _id: p._id, departments: (p.departments as any[]).map((d) => d._id) }),
-      canRequestTasks: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user.role, "task:manage") && (p.departments as any[]).length > 0,
-      canAddDepartments: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user.role, "task:manage") && canManageProject(ctx, p._id),
+      canRequestTasks: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user, "task:manage") && (p.departments as any[]).length > 0,
+      canAddDepartments: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user, "task:manage") && canManageProject(ctx, p._id),
     }));
   }
 
@@ -289,7 +289,7 @@ export async function getProject(user: CurrentUser, id: string): Promise<Project
   const manage = canManageProject(ctx, project._id);
   const writable = manage && !project.isArchived;
   const taskDepartments =
-    project.isArchived || ["COMPLETED", "CANCELLED"].includes(project.status) || !hasPermission(user.role, "task:manage")
+    project.isArchived || ["COMPLETED", "CANCELLED"].includes(project.status) || !hasPermission(user, "task:manage")
       ? []
       : taskCreationDepartments(ctx, project);
 
@@ -335,7 +335,7 @@ export async function getProject(user: CurrentUser, id: string): Promise<Project
       archive: manage,
       createTask:
         taskDepartments.length > 0 ||
-        (!project.isArchived && !["COMPLETED", "CANCELLED"].includes(project.status) && hasPermission(user.role, "task:manage") && project.departments.length > 0),
+        (!project.isArchived && !["COMPLETED", "CANCELLED"].includes(project.status) && hasPermission(user, "task:manage") && project.departments.length > 0),
       taskDepartments,
     },
   };
@@ -360,7 +360,7 @@ export async function getProjectTeam(user: CurrentUser, id: string, department?:
     }));
 
   // Assignable staff: the department's own active employees and its head, even if not on the project yet.
-  if (department && includeDepartmentStaff && hasPermission(user.role, "task:manage")) {
+  if (department && includeDepartmentStaff && hasPermission(user, "task:manage")) {
     const dept = await Department.findById(department).select("head").lean();
     const staff = await User.find({
       status: "ACTIVE",
@@ -418,14 +418,15 @@ export async function createProject(user: CurrentUser, input: CreateInput): Prom
   if (["DRAFT", "HANDOVER_PENDING", "PM_ACCEPTED", "PM_REJECTED"].includes(input.status)) {
     throw unprocessable("Use the client handover workflow to create a project in this status", { status: "Set only by the handover workflow" });
   }
-  if (!hasPermission(user.role, "project:manage")) throw forbidden();
+  if (!hasPermission(user, "project:manage")) throw forbidden();
   const managerId = await resolveManager(user, input.manager);
   const members = input.members.filter((m) => m.user !== managerId.toString());
   await validateAllocation(input.departments, members);
   let clientRef: Types.ObjectId | null = null;
   if (input.clientRef) {
     const linked: any = await Client.findById(input.clientRef).select("name status").lean();
-    if (!linked || linked.status === "ARCHIVED") throw unprocessable("Choose an active client", { client: "Client not found" });
+    if (!linked) throw unprocessable("Choose a client", { client: "Client not found" });
+    if (linked.status !== "ACTIVE") throw unprocessable("Only an approved client can be linked to a new project", { client: "This client is not approved yet" });
     clientRef = linked._id;
     input.client = linked.name;
   }

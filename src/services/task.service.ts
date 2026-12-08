@@ -72,7 +72,7 @@ const TIMER_STATUSES = ["BACKLOG", "TODO", "ON_HOLD", "IN_PROGRESS", "CHANGES_RE
 type TaskDoc = NonNullable<Awaited<ReturnType<typeof Task.findById>>>;
 
 async function loadTaskForUser(user: CurrentUser, id: string) {
-  if (!hasPermission(user.role, "task:read")) throw forbidden();
+  if (!hasPermission(user, "task:read")) throw forbidden();
   const ctx = await accessContext(user);
   const task = await Task.findById(id);
   if (!task || !canViewTask(ctx, task)) throw notFound("Task not found");
@@ -195,6 +195,25 @@ async function resolveOwner(projectId: Types.ObjectId, userId: string, departmen
     await ProjectMember.updateOne({ _id: membership._id }, { $set: { isActive: true, leftAt: null, department: oid(department) } });
   }
   return user;
+}
+
+/**
+ * Collaborator rule: anyone already on the project team. When the person adding them assigns work for
+ * the task's department (`staffDepartment`), that department's own people can be added too and are
+ * allocated to the project, the same way an owner is.
+ */
+async function resolveCollaborator(projectId: Types.ObjectId, userId: string, staffDepartment: string | null, actorId: string) {
+  if (staffDepartment && !(await ProjectMember.exists({ project: projectId, user: oid(userId), isActive: true }))) {
+    const [user, dept] = await Promise.all([
+      User.findById(userId).select("status department").lean(),
+      Department.findById(staffDepartment).select("head").lean(),
+    ]);
+    if (user?.status === "ACTIVE" && (s(user.department) === staffDepartment || s(dept?.head) === userId)) {
+      await resolveOwner(projectId, userId, staffDepartment, actorId);
+      return;
+    }
+  }
+  await assertProjectMember(projectId, userId, null, "Collaborator");
 }
 
 async function validateDependencies(projectId: Types.ObjectId, deps: string[], selfId?: string) {
@@ -352,7 +371,7 @@ export async function sweepTaskDeadlines(): Promise<void> {
 
 export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Paginated<TaskListItemDTO>> {
   void sweepTaskDeadlines();
-  if (!hasPermission(user.role, "task:read")) throw forbidden();
+  if (!hasPermission(user, "task:read")) throw forbidden();
   const ctx = await accessContext(user);
   const self = oid(user.id);
   const and: Filter[] = [
@@ -443,7 +462,7 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
   const base = toListItem(t, ctx, extras);
   if (!writable) base.allowedStatuses = [];
   const workers = r.manage || r.owner || r.collaborator;
-  const creationDepts = project && writable && hasPermission(user.role, "task:manage") ? taskCreationDepartments(ctx, project) : [];
+  const creationDepts = project && writable && hasPermission(user, "task:manage") ? taskCreationDepartments(ctx, project) : [];
 
   return {
     ...base,
@@ -547,7 +566,7 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
 /* ------------------------------------------------------------------ */
 
 export async function createTask(user: CurrentUser, input: CreateInput): Promise<{ id: string; taskNumber: string; workApprovalStatus: WorkApprovalStatus }> {
-  if (!hasPermission(user.role, "task:manage")) throw forbidden();
+  if (!hasPermission(user, "task:manage")) throw forbidden();
   const ctx = await accessContext(user);
 
   // 1. Project: visible, writable, not closed.
@@ -581,7 +600,7 @@ export async function createTask(user: CurrentUser, input: CreateInput): Promise
   if (requestApproval && input.description.trim().length < 3) throw unprocessable("Describe the work for the Project Manager", { description: "A work description is required" });
   const owner = ownerId ? await resolveOwner(project._id, ownerId, input.department, user.id) : null;
   const collaborators = uniq(input.collaborators).filter((c) => c !== ownerId);
-  for (const c of collaborators) await assertProjectMember(project._id, c, null, "Collaborator");
+  for (const c of collaborators) await resolveCollaborator(project._id, c, ownDepartment ? input.department : null, user.id);
 
   // 5. Parent, dependencies, milestone.
   let parent: any = null;
@@ -718,7 +737,10 @@ export async function updateTask(user: CurrentUser, id: string, input: UpdateInp
     const current = (task.collaborators ?? []).map(String);
     addedCollaborators = next.filter((c) => !current.includes(c));
     const removed = current.filter((c) => !next.includes(c));
-    for (const c of addedCollaborators) await assertProjectMember(task.project!, c, null, "Collaborator");
+    const department = s(task.department);
+    const assignsDepartment =
+      !!project && !!department && (canManageProject(ctx, project._id) || taskCreationDepartments(ctx, project).includes(department));
+    for (const c of addedCollaborators) await resolveCollaborator(task.project!, c, assignsDepartment ? department : null, user.id);
     if (addedCollaborators.length || removed.length) {
       update.collaborators = next.map(oid);
       const names = await User.find({ _id: { $in: [...addedCollaborators, ...removed].map(oid) } }).select("name").lean();
@@ -764,7 +786,7 @@ export async function assignTask(user: CurrentUser, id: string, input: z.output<
   const { ctx, task, project } = await loadTaskForUser(user, id);
   if (expectedUpdatedAt && task.updatedAt.getTime() !== expectedUpdatedAt.getTime()) throw conflict("This request changed. Review the latest version before approving.");
   assertWritable(project);
-  if (!hasPermission(user.role, "task:manage") || !roles(ctx, task).reassign || !project) throw forbidden("Only the task creator, project manager or department leaders can assign this task");
+  if (!hasPermission(user, "task:manage") || !roles(ctx, task).reassign || !project) throw forbidden("Only the task creator, project manager or department leaders can assign this task");
   if (CLOSED_TASK_STATUSES.includes(task.status as TaskStatus)) throw unprocessable("Reopen the task before reassigning it");
   const managesProject = canManageProject(ctx, task.project);
   if (!managesProject && !taskCreationDepartments(ctx, project).includes(input.department)) throw forbidden("You can only assign work within your department on this project");
@@ -838,7 +860,7 @@ export async function assignTask(user: CurrentUser, id: string, input: z.output<
 export async function workApprovalAction(user: CurrentUser, id: string, input: z.output<typeof workApprovalSchema>): Promise<void> {
   const { ctx, task, project } = await loadTaskForUser(user, id);
   assertWritable(project);
-  if (!project || !hasPermission(user.role, "task:manage")) throw forbidden();
+  if (!project || !hasPermission(user, "task:manage")) throw forbidden();
   const manager = canManageProject(ctx, task.project);
   if (input.action === "REQUEST") {
     if (manager || !roles(ctx, task).reassign) throw forbidden("Only the work requester or department leaders can request approval");

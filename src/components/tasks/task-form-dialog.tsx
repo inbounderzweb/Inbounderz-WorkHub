@@ -178,7 +178,12 @@ export function TaskFormDialog({
   const otherDepartment = !!department && !ownDepartment;
   const addsDepartment = !!department && allowAnyDepartment && !!(selectedProject ?? detail) && !projectDeptIds.has(department);
   const sendsWorkRequest = !isEdit && !!detail && !detail.can.manageTeam && (requestProjectApproval || !owner || otherDepartment);
-  const collaboratorOptions = (fullTeam ?? []).filter((m) => m.id !== (owner || task?.owner?.id)).map(toPicker);
+  // The project team, plus the department's own people when you assign work for that department.
+  const collaboratorPool = new Map([...(ownDepartment ? deptTeam ?? [] : []), ...(fullTeam ?? [])].map((m) => [m.id, m]));
+  const collaboratorOptions = [...collaboratorPool.values()]
+    .filter((m) => m.id !== (owner || task?.owner?.id))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(toPicker);
   const dependencyOptions = (projectTasks?.items ?? [])
     .filter((t) => t.id !== task?.id && t.id !== parent?.id)
     .map((t) => ({ id: t.id, taskNumber: t.taskNumber, title: t.title }));
@@ -353,7 +358,7 @@ export function TaskFormDialog({
             )} />
           ) : null}
 
-          <FormRow label="Collaborators" htmlFor="t-collab" error={e.collaborators?.message} description="Optional, from the project team." className="sm:col-span-2">
+          <FormRow label="Collaborators" htmlFor="t-collab" error={e.collaborators?.message} description={department && ownDepartment ? "Optional. Add anyone from this department or the project team." : "Optional, from the project team."} className="sm:col-span-2">
             <Controller control={control} name="collaborators" render={({ field }) => (
               <EmployeePicker id="t-collab" multiple options={collaboratorOptions} value={field.value ?? []} onChange={field.onChange} disabled={!project} placeholder="Add collaborators" />
             )} />

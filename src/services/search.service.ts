@@ -18,7 +18,7 @@ export async function globalSearch(user: CurrentUser, q: string): Promise<Search
 
   const [employees, departments, projects, tasks] = await Promise.all([
     (async () => {
-      if (!hasPermission(user.role, "employee:read") || !hasModule(user.modules, "employees")) return [];
+      if (!hasPermission(user, "employee:read") || !hasModule(user.modules, "employees")) return [];
       const scope = await employeeVisibilityFilter(user);
       const rows = await User.find({ $and: [scope, { $or: [{ name: rx }, { email: rx }, { employeeId: rx }] }] })
         .select("name email employeeId department")
@@ -34,7 +34,7 @@ export async function globalSearch(user: CurrentUser, q: string): Promise<Search
       }));
     })(),
     (async () => {
-      if (!hasPermission(user.role, "department:read") || !hasModule(user.modules, "departments")) return [];
+      if (!hasPermission(user, "department:read") || !hasModule(user.modules, "departments")) return [];
       const visible = await visibleDepartmentIds(user);
       const rows = await Department.find({
         ...(visible ? { _id: { $in: visible } } : {}),
@@ -46,7 +46,7 @@ export async function globalSearch(user: CurrentUser, q: string): Promise<Search
       return rows.map((d) => ({ id: d._id.toString(), name: d.name, code: d.code, color: d.color ?? "#16a34a" }));
     })(),
     (async () => {
-      if (!hasPermission(user.role, "project:read") || !hasModule(user.modules, "projects")) return [];
+      if (!hasPermission(user, "project:read") || !hasModule(user.modules, "projects")) return [];
       const ctx = await accessContext(user);
       const rows = await Project.find({ $and: [projectVisibilityFilter(ctx), { $or: [{ name: rx }, { code: rx }, { client: rx }] }] })
         .select("name code status")
@@ -55,7 +55,7 @@ export async function globalSearch(user: CurrentUser, q: string): Promise<Search
       return rows.map((p) => ({ id: p._id.toString(), name: p.name, code: p.code, status: p.status as ProjectStatus }));
     })(),
     (async () => {
-      if (!hasPermission(user.role, "task:read") || !hasModule(user.modules, "all-tasks", "my-tasks")) return [];
+      if (!hasPermission(user, "task:read") || !hasModule(user.modules, "all-tasks", "my-tasks")) return [];
       const ctx = await accessContext(user);
       const rows = await Task.find({ $and: [taskVisibilityFilter(ctx), { $or: [{ title: rx }, { taskNumber: rx }] }] })
         .select("taskNumber title status")

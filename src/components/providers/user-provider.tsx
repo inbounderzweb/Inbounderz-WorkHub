@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 import type { RoleKey } from "@/lib/constants";
-import { hasPermission, setRuntimePermissions, type Permission } from "@/lib/permissions";
+import { hasPermission, type Permission } from "@/lib/permissions";
 import { hasModule, type ModuleAccess, type ModuleKey } from "@/lib/modules";
 
 /** The subset of the server-side CurrentUser that is safe to send to the browser. */
@@ -16,7 +16,7 @@ export type ClientUser = {
   role: RoleKey;
   roleName: string;
   departmentId: string | null;
-  /** Effective permissions of this user's role, including the Super Admin's edits. */
+  /** This person's effective permissions: role permissions plus their individual grants and restrictions. */
   permissions: Permission[];
   /** Modules the user's department allows; `null` = unrestricted. */
   modules: ModuleAccess;
@@ -25,8 +25,6 @@ export type ClientUser = {
 const UserContext = createContext<ClientUser | null>(null);
 
 export function UserProvider({ user, children }: { user: ClientUser; children: React.ReactNode }) {
-  // Same table the server uses, so every client-side hasPermission() reflects the edited matrix.
-  setRuntimePermissions({ [user.role]: user.permissions });
   return <UserContext value={user}>{children}</UserContext>;
 }
 
@@ -38,7 +36,7 @@ export function useCurrentUser(): ClientUser {
 
 /** UI-only permission check. The server always re-validates. */
 export function useCan(permission: Permission): boolean {
-  return hasPermission(useCurrentUser().role, permission);
+  return hasPermission(useCurrentUser(), permission);
 }
 
 /** UI-only module check (department access). The server always re-validates. */

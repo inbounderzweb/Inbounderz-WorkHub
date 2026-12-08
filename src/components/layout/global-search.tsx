@@ -51,7 +51,7 @@ export function GlobalSearch() {
   };
 
   const pages = NAV.flatMap((s) => s.items).filter((i) => {
-    if (i.permission && !hasPermission(user.role, i.permission)) return false;
+    if (i.permission && !hasPermission(user, i.permission)) return false;
     const modules = modulesForHref(i.href);
     return !modules || hasModule(user.modules, ...modules);
   });

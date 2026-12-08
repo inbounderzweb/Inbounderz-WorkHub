@@ -3,7 +3,7 @@
 import { useState } from "react";
 import useSWR from "swr";
 import { format } from "date-fns";
-import { Check, History, Lock, Minus, Search, ShieldCheck } from "lucide-react";
+import { Check, History, Lock, Minus, Search, ShieldCheck, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { useDebounce } from "@/hooks/use-debounce";
 import { api, fetcher, qs } from "@/lib/http";
 import { cn } from "@/lib/utils";
+import { UserAccessPanel } from "@/components/access/user-access-panel";
 import { LOCKED_PERMISSIONS, PERMISSIONS, type Permission } from "@/lib/permissions";
 import type { RoleKey } from "@/lib/constants";
 import type { ActivityDTO, Paginated } from "@/types/dto";
@@ -83,20 +84,20 @@ function RolesPanel() {
           </div>
         ))}
       </div>
-      {/* overflow-clip (not hidden/auto) keeps the rounded corners without creating a scroll container, so the header row can stick to the page. */}
-      <div className="overflow-clip rounded-xl border bg-card shadow-xs">
+      <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
         <div className="border-b px-4 py-3">
           <p className="text-sm font-semibold">Permission matrix</p>
           <p className="text-xs text-muted-foreground">Enforced on the server for every request. Click a cell to grant or revoke a permission; you&rsquo;ll be asked to confirm. Super Admin and the settings/audit permissions are fixed.</p>
         </div>
-        <div>
-          {/* Plain <table>: the shared Table wraps itself in an overflow container, which would stop the header sticking. */}
+        {/* One scroll area for both directions, so the header row and permission column can stay in view. */}
+        <div className="max-h-[75dvh] overflow-auto" role="region" aria-label="Permission matrix" tabIndex={0}>
+          {/* Plain <table>: the shared Table adds its own overflow container, which would stop the header sticking. */}
           <table className="w-full caption-bottom text-sm">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="sticky top-16 z-10 min-w-64 bg-muted pl-4">Permission</TableHead>
+                <TableHead className="sticky top-0 left-0 z-20 min-w-44 bg-muted pl-4 sm:min-w-56">Permission</TableHead>
                 {data.map((r) => (
-                  <TableHead key={r.key} className="sticky top-16 z-10 bg-muted text-center whitespace-nowrap">{r.name}</TableHead>
+                  <TableHead key={r.key} className="sticky top-0 z-10 min-w-20 bg-muted py-2 text-center leading-tight whitespace-normal">{r.name}</TableHead>
                 ))}
               </TableRow>
             </TableHeader>
@@ -116,7 +117,7 @@ function RolesPanel() {
               {pending ? (
                 <>
                   Every <strong>{pending.role.name}</strong> ({pending.role.activeUsers} active {pending.role.activeUsers === 1 ? "user" : "users"}) will {pending.allowed ? "be able to" : "no longer be able to"}{" "}
-                  <strong>{PERMISSIONS[pending.permission].toLowerCase()}</strong> <span className="font-mono text-xs">({pending.permission})</span>. It takes effect on their next request and is recorded in the audit log.
+                  <strong>{PERMISSIONS[pending.permission].toLowerCase()}</strong> <span className="font-mono text-xs">({pending.permission})</span>. People with an individual setting for this permission keep it. It takes effect on their next request and is recorded in the audit log.
                 </>
               ) : null}
             </AlertDialogDescription>
@@ -139,12 +140,12 @@ function GroupRows({ label, perms, roles, onToggle }: { label: string; perms: Pe
     <>
       <TableRow className="bg-muted/20 hover:bg-muted/20">
         <TableCell colSpan={roles.length + 1} className="pl-4 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          {label}
+          <span className="sticky left-4">{label}</span>
         </TableCell>
       </TableRow>
       {perms.map((p) => (
         <TableRow key={p}>
-          <TableCell className="pl-4">
+          <TableCell className="sticky left-0 z-[1] border-r bg-card pl-4 whitespace-normal">
             <p className="text-sm">{PERMISSIONS[p]}</p>
             <p className="font-mono text-[11px] text-muted-foreground">{p}</p>
           </TableCell>
@@ -208,7 +209,8 @@ function AuditPanel() {
             <SelectItem value="Department">Departments</SelectItem>
             <SelectItem value="Project">Projects</SelectItem>
             <SelectItem value="Task">Tasks</SelectItem>
-            <SelectItem value="Role">Roles & permissions</SelectItem>
+            <SelectItem value="Role">Role permissions</SelectItem>
+            <SelectItem value="Access">Individual access</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -254,14 +256,17 @@ function AuditPanel() {
   );
 }
 
-export function SettingsView() {
+export function SettingsView({ initialTab = "roles" }: { initialTab?: "roles" | "access" | "audit" }) {
   return (
     <div className="space-y-5">
       <PageHeader title="Settings" description="Roles, permissions and the system audit trail." />
-      <Tabs defaultValue="roles" className="gap-4">
+      <Tabs defaultValue={initialTab} className="gap-4">
         <TabsList>
           <TabsTrigger value="roles">
             <ShieldCheck /> Roles & permissions
+          </TabsTrigger>
+          <TabsTrigger value="access">
+            <UserCog /> User access
           </TabsTrigger>
           <TabsTrigger value="audit">
             <History /> Audit log
@@ -269,6 +274,9 @@ export function SettingsView() {
         </TabsList>
         <TabsContent value="roles">
           <RolesPanel />
+        </TabsContent>
+        <TabsContent value="access">
+          <UserAccessPanel />
         </TabsContent>
         <TabsContent value="audit">
           <AuditPanel />

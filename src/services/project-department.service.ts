@@ -176,7 +176,7 @@ export async function listPendingVerification(user: CurrentUser): Promise<Pendin
 /* ------------------------------------------------------------------ */
 
 async function load(user: CurrentUser, projectId: string, rowId: string) {
-  if (!hasPermission(user.role, "project:read")) throw forbidden();
+  if (!hasPermission(user, "project:read")) throw forbidden();
   const project: any = await Project.findById(projectId).lean();
   if (!project || !canViewProject(await accessContext(user), project)) throw notFound("Project not found");
   if (!canManageRequest(user, project)) throw forbidden("Only the Project Manager who accepted this request can verify or assign its departments");

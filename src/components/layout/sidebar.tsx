@@ -20,14 +20,14 @@ export function SidebarNav({ collapsed = false, onNavigate }: { collapsed?: bool
   const user = useCurrentUser();
   // Items waiting on this user, per nav href. Refreshes every minute and when the tab regains focus.
   const { data: counts, mutate: refreshCounts } = useSWR<Record<string, number>>("/api/nav-counts", fetcher, { refreshInterval: 60_000, revalidateOnFocus: true });
-  // Opening a ticket, task or project marks it seen; recount shortly after the page loads so the badge drops.
+  // Opening a record marks it seen; recount shortly after the page loads so the badge drops.
   useEffect(() => { const t = setTimeout(() => void refreshCounts(), 1500); return () => clearTimeout(t); }, [pathname, refreshCounts]);
 
   return (
     <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4 scrollbar-thin" aria-label="Main">
       {NAV.map((section) => {
         const items = section.items.filter((i) => {
-          if (i.permission && !hasPermission(user.role, i.permission)) return false;
+          if (i.permission && !hasPermission(user, i.permission)) return false;
           // Department module access: hide screens the user's department hasn't been given.
           const modules = modulesForHref(i.href);
           return !modules || hasModule(user.modules, ...modules);

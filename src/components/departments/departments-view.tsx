@@ -65,7 +65,7 @@ export function DepartmentsView() {
     <div className="space-y-5">
       <PageHeader
         title="Departments"
-        description={hasPermission(me.role, "department:read-all") ? "All departments, their leadership and workload." : "Departments you belong to or manage."}
+        description={hasPermission(me, "department:read-all") ? "All departments, their leadership and workload." : "Departments you belong to or manage."}
         actions={
           canCreate ? (
             <Button onClick={() => setCreateOpen(true)}>

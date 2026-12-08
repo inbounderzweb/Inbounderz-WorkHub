@@ -70,7 +70,7 @@ export function planDisplayStatus(plan: any): WorkPlanDisplayStatus | null {
 }
 
 async function loadRow(user: CurrentUser, projectId: string, rowId: string) {
-  if (!hasPermission(user.role, "project:read")) throw forbidden();
+  if (!hasPermission(user, "project:read")) throw forbidden();
   const project: any = await Project.findById(projectId).lean();
   if (!project || !canViewProject(await accessContext(user), project)) throw notFound("Project not found");
   if (project.isArchived) throw conflict("Unarchive this project before changing it");

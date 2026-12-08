@@ -99,7 +99,7 @@ export function withAuth<Ctx>(
       if (!user) {
         return NextResponse.json({ error: "Your session has expired. Please sign in again." }, { status: 401 });
       }
-      if (options.permission && !hasPermission(user.role, options.permission)) throw forbidden();
+      if (options.permission && !hasPermission(user, options.permission)) throw forbidden();
       if (options.module && !hasModule(user.modules, options.module)) throw forbidden("Your department does not have access to this module");
       const result = await handler(req, ctx, user);
       if (result instanceof Response) return result;

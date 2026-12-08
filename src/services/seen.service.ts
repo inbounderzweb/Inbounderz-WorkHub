@@ -1,8 +1,8 @@
 import "server-only";
-import { SeenItem } from "@/models";
+import { Counter, SeenItem, User } from "@/models";
 import { oid } from "./scope";
 
-export type SeenKind = "ticket" | "task" | "project";
+export type SeenKind = "ticket" | "task" | "project" | "client" | "employee" | "department";
 
 /** Records that the user opened this item. Fire and forget: a failure here must never break the page. */
 export function markSeen(userId: string, kind: SeenKind, id: unknown): void {
@@ -25,4 +25,16 @@ export function latest(map: Map<string, Date>, id: unknown, at: Date | undefined
   const d = at ?? new Date(0);
   const cur = map.get(key);
   if (!cur || cur < d) map.set(key, d);
+}
+
+const BASELINE = "seen:newRecordsSince";
+
+/**
+ * Records created after this moment can show as "new" to this user. It is the later of when new-record
+ * badges were first switched on (so existing data isn't all flagged) and when the user's account was created.
+ */
+export async function newRecordsSince(userId: string): Promise<Date> {
+  await Counter.updateOne({ _id: BASELINE }, { $setOnInsert: { seq: Date.now() } }, { upsert: true });
+  const [baseline, user] = await Promise.all([Counter.findById(BASELINE).lean(), User.findById(userId).select("createdAt").lean()]);
+  return new Date(Math.max(baseline!.seq, user?.createdAt?.getTime() ?? 0));
 }

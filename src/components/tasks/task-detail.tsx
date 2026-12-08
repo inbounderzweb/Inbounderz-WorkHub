@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useCan } from "@/components/providers/user-provider";
 import { TicketFormDialog } from "@/components/tickets/ticket-form-dialog";
+import { useWorkTickets, WorkTicketList } from "@/components/tickets/work-tickets";
 import useSWR from "swr";
 import { format, formatDistanceToNow } from "date-fns";
 import {
@@ -78,6 +79,7 @@ export function TaskDetail({ id }: { id: string }) {
   const [statusTarget, setStatusTarget] = useState<TaskStatus | null>(null);
   const [ticketOpen, setTicketOpen] = useState(false);
   const canRaiseTicket = useCan("ticket:create");
+  const { data: tickets, mutate: mutateTickets } = useWorkTickets({ task: id }, canRaiseTicket);
   const [review, setReview] = useState<"APPROVE" | "REQUEST_CHANGES" | null>(null);
   const [workAction, setWorkAction] = useState<"REQUEST" | "REQUEST_CHANGES" | null>(null);
   const [blockerOpen, setBlockerOpen] = useState(false);
@@ -297,6 +299,12 @@ export function TaskDetail({ id }: { id: string }) {
             ) : null}
           </Panel>
 
+          {canRaiseTicket ? (
+            <Panel title="Tickets" description={tickets?.length ? `${tickets.length} raised on this task` : "Issues and small changes for this task"}>
+              <WorkTicketList tickets={tickets} />
+            </Panel>
+          ) : null}
+
           {t.dependencies.length || t.dependents.length ? (
             <Panel title="Dependencies">
               <div className="grid gap-4 p-4 sm:grid-cols-2">
@@ -442,7 +450,7 @@ export function TaskDetail({ id }: { id: string }) {
         </div>
       </div>
 
-      <TicketFormDialog open={ticketOpen} onOpenChange={setTicketOpen} initialTask={{ id: t.id, label: `${t.taskNumber} · ${t.title}` }} />
+      <TicketFormDialog open={ticketOpen} onOpenChange={setTicketOpen} initialTask={{ id: t.id, label: `${t.taskNumber} · ${t.title}` }} onSaved={() => mutateTickets()} />
       <StatusDialog task={t} status={statusTarget} onOpenChange={(o) => !o && setStatusTarget(null)} onDone={() => mutate()} />
       <ReviewDialog taskId={t.id} decision={review} onOpenChange={(o) => !o && setReview(null)} onDone={() => mutate()} />
       <WorkApprovalDialog taskId={t.id} action={workAction} onOpenChange={(o) => !o && setWorkAction(null)} onDone={() => mutate()} />

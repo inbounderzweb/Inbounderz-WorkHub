@@ -18,6 +18,7 @@ import {
   Loader,
   Pencil,
   Plus,
+  Ticket,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -43,6 +44,9 @@ import { ProjectMilestones } from "./project-milestones";
 import { ProjectTeam } from "./project-team";
 import { ProjectTimeline } from "./project-timeline";
 import { ProjectHandover } from "./project-handover";
+import { useCan } from "@/components/providers/user-provider";
+import { TicketFormDialog } from "@/components/tickets/ticket-form-dialog";
+import { useWorkTickets, WorkTicketList } from "@/components/tickets/work-tickets";
 
 function ProjectActivity({ projectId }: { projectId: string }) {
   const [page, setPage] = useState(1);
@@ -71,6 +75,9 @@ export function ProjectDetail({ id }: { id: string }) {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [tasksVersion, setTasksVersion] = useState(0);
+  const [ticketOpen, setTicketOpen] = useState(false);
+  const canRaiseTicket = useCan("ticket:create");
+  const { data: tickets, mutate: mutateTickets } = useWorkTickets({ project: id }, canRaiseTicket);
 
   if (error) {
     return (
@@ -88,6 +95,7 @@ export function ProjectDetail({ id }: { id: string }) {
   const pg = p.progress;
   const countable = pg.total - pg.cancelled;
   const late = p.endDate && isPast(new Date(p.endDate)) && !["COMPLETED", "CANCELLED"].includes(p.status);
+  const projectOpen = !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status);
   const refresh = () => {
     mutate();
     setTasksVersion((v) => v + 1);
@@ -122,6 +130,7 @@ export function ProjectDetail({ id }: { id: string }) {
           </div>
           <div className="flex flex-wrap gap-2">
             {p.can.createTask ? <Button onClick={() => setTaskOpen(true)}><Plus /> New task</Button> : null}
+            {canRaiseTicket && projectOpen ? <Button variant="outline" onClick={() => setTicketOpen(true)}><Ticket /> Raise ticket</Button> : null}
             {p.can.edit ? <Button variant="outline" onClick={() => setEditOpen(true)}><Pencil /> Edit</Button> : null}
             {p.can.archive ? (
               <Button variant="outline" onClick={() => setArchiveOpen(true)}>
@@ -173,6 +182,7 @@ export function ProjectDetail({ id }: { id: string }) {
         <TabsList className="flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="tasks">Tasks ({pg.total})</TabsTrigger>
+          {canRaiseTicket ? <TabsTrigger value="tickets">Tickets{tickets ? ` (${tickets.length})` : ""}</TabsTrigger> : null}
           <TabsTrigger value="team">Team ({p.members.length})</TabsTrigger>
           <TabsTrigger value="documents">Documents ({p.documents.length})</TabsTrigger>
           <TabsTrigger value="activity">Activity</TabsTrigger>
@@ -212,6 +222,14 @@ export function ProjectDetail({ id }: { id: string }) {
           <TasksView key={tasksVersion} scope="all" projectId={p.id} embedded canCreateInProject={p.can.createTask} />
         </TabsContent>
 
+        {canRaiseTicket ? (
+          <TabsContent value="tickets">
+            <div className="overflow-hidden rounded-xl border bg-card">
+              <WorkTicketList tickets={tickets} showTask />
+            </div>
+          </TabsContent>
+        ) : null}
+
         <TabsContent value="team">
           <ProjectTeam project={p} onChanged={() => mutate()} />
         </TabsContent>
@@ -231,6 +249,7 @@ export function ProjectDetail({ id }: { id: string }) {
 
       {p.can.edit ? <ProjectFormDialog open={editOpen} onOpenChange={setEditOpen} project={p} onSaved={() => mutate()} /> : null}
       {p.can.createTask ? <TaskFormDialog open={taskOpen} onOpenChange={setTaskOpen} projectId={p.id} onSaved={refresh} /> : null}
+      {canRaiseTicket && projectOpen ? <TicketFormDialog open={ticketOpen} onOpenChange={setTicketOpen} initialProject={p.id} onSaved={() => { refresh(); mutateTickets(); }} /> : null}
       <ConfirmDialog
         open={archiveOpen}
         onOpenChange={setArchiveOpen}

@@ -2,10 +2,12 @@
 import "server-only";
 import type { CurrentUser } from "@/lib/auth/current-user";
 import { hasPermission } from "@/lib/permissions";
-import { Department, DuplicateReview, Notification, PMAssignment, Project, ProjectDepartment, Task, Ticket } from "@/models";
-import { accessContext, taskVisibilityFilter } from "./access";
-import { countUnseen, latest } from "./seen.service";
-import { oid, type Filter } from "./scope";
+import { Client, Department, DuplicateReview, Notification, PMAssignment, Project, ProjectDepartment, Task, Ticket, User } from "@/models";
+import { hasModule } from "@/lib/modules";
+import { accessContext, projectVisibilityFilter, taskVisibilityFilter } from "./access";
+import { clientVisibilityFilter } from "./client-access";
+import { countUnseen, latest, newRecordsSince } from "./seen.service";
+import { employeeVisibilityFilter, oid, visibleDepartmentIds, type Filter } from "./scope";
 import { ticketTriageFilter } from "./ticket-access";
 
 /** Number of items waiting on the caller, keyed by sidebar href. Items with nothing waiting are omitted. */
@@ -16,7 +18,10 @@ export type NavCounts = Record<string, number>;
  *   /tickets          tickets assigned to me and not started, my tickets awaiting my clarification,
  *                     and (managers) new tickets waiting in their triage queue.
  *   /tickets/reviews  reviews waiting for me to decide.
- *   /clients          (admins) possible duplicate clients waiting for a decision.
+ *   /clients          newly added clients not opened yet; (admins) possible duplicate clients waiting for a decision.
+ *   /employees        newly added employees not opened yet.
+ *   /departments      newly added departments not opened yet.
+ *   /projects         also: newly added projects not opened yet.
  *   /projects         handovers waiting for me to accept, handovers of mine that were rejected, department work plans
  *                     I must write (heads) or review / distribute (Project Managers).
  *   /clients          also: requests waiting for a Project Manager's approval.
@@ -47,13 +52,40 @@ const LIMIT = 300;
 type Row = { _id: unknown; updatedAt?: Date };
 const changes = (rows: Row[], into = new Map<string, Date>()) => { for (const r of rows) latest(into, r._id, r.updatedAt); return into; };
 
+/**
+ * Records someone else added that this user can see and hasn't opened. Newest first, capped like the other counts.
+ */
+async function newRecords(user: CurrentUser) {
+  const me = oid(user.id);
+  const since = await newRecordsSince(user.id);
+  const fresh: Filter = { createdAt: { $gt: since }, createdBy: { $ne: me } };
+  const rows = async (model: any, scope: Filter, extra: Filter) => {
+    const found: any[] = await model.find({ $and: [scope, fresh, extra] }).select("createdAt").sort({ createdAt: -1 }).limit(LIMIT).lean();
+    const out = new Map<string, Date>();
+    for (const r of found) latest(out, r._id, r.createdAt);
+    return out;
+  };
+  const none = new Map<string, Date>();
+  const departmentScope = async (): Promise<Filter> => {
+    const ids = await visibleDepartmentIds(user);
+    return ids ? { _id: { $in: ids } } : {};
+  };
+  const [clients, employees, departments, projects] = await Promise.all([
+    hasPermission(user, "client:read") && hasModule(user.modules, "clients") ? rows(Client, await clientVisibilityFilter(user), { status: { $ne: "ARCHIVED" } }) : none,
+    hasPermission(user, "employee:read") && hasModule(user.modules, "employees") ? rows(User, await employeeVisibilityFilter(user), { _id: { $ne: me }, status: "ACTIVE" }) : none,
+    hasPermission(user, "department:read") && hasModule(user.modules, "departments") ? rows(Department, await departmentScope(), { status: "ACTIVE" }) : none,
+    hasPermission(user, "project:read") && hasModule(user.modules, "projects") ? rows(Project, projectVisibilityFilter(await accessContext(user)), { status: { $nin: ["DRAFT", "CANCELLED"] }, isArchived: { $ne: true } }) : none,
+  ]);
+  return { clients, employees, departments, projects };
+}
+
 export async function navCounts(user: CurrentUser): Promise<NavCounts> {
   const me = oid(user.id);
   const admin = user.role === "SUPER_ADMIN";
-  const manager = hasPermission(user.role, "ticket:manage");
-  const canTickets = hasPermission(user.role, "ticket:create");
+  const manager = hasPermission(user, "ticket:manage");
+  const canTickets = hasPermission(user, "ticket:create");
   const triage: Filter | null = manager ? await ticketTriageFilter(user) : null;
-  const canTasks = hasPermission(user.role, "task:read");
+  const canTasks = hasPermission(user, "task:read");
   const taskScope = canTasks ? taskVisibilityFilter(await accessContext(user)) : null;
   const t = (filter: Filter) => Ticket.find(filter).select("updatedAt").limit(LIMIT).lean() as Promise<Row[]>;
   const k = (filter: Filter) => Task.find(filter).select("updatedAt").limit(LIMIT).lean() as Promise<Row[]>;
@@ -70,16 +102,25 @@ export async function navCounts(user: CurrentUser): Promise<NavCounts> {
     canTickets
       ? t({ reviewStatus: "PENDING", status: { $ne: "DRAFT" }, ...(admin ? {} : { $or: [{ assignedReviewer: me, reviewApprovals: { $ne: me } }, { coReviewers: me, reviewApprovals: { $ne: me } }, { assignedReviewer: null, createdBy: me, reviewApprovals: { $ne: me } }, ...(triage ? [triage] : [])] }) })
       : [],
-    hasPermission(user.role, "client:manage") ? DuplicateReview.countDocuments({ status: "OPEN" }) : 0,
+    hasPermission(user, "client:manage") ? DuplicateReview.countDocuments({ status: "OPEN" }) : 0,
     user.role === "PROJECT_MANAGER" ? PMAssignment.find({ isCurrent: true, status: "PENDING", primaryPm: me }).select("project updatedAt").lean() : [],
-    hasPermission(user.role, "project:handover") ? PMAssignment.find({ isCurrent: true, status: "REJECTED", ...(admin ? {} : { nominatedBy: me }) }).select("project updatedAt").lean() : [],
+    hasPermission(user, "project:handover") ? PMAssignment.find({ isCurrent: true, status: "REJECTED", ...(admin ? {} : { nominatedBy: me }) }).select("project updatedAt").lean() : [],
     workPlanProjects(user, projectChanges),
     canTasks ? k({ owner: me, status: { $in: ["TODO", "CHANGES_REQUESTED"] } }) : [],
-    taskScope && hasPermission(user.role, "task:review") ? k({ $and: [taskScope, { status: "IN_REVIEW", owner: { $ne: me } }] }) : [],
+    taskScope && hasPermission(user, "task:review") ? k({ $and: [taskScope, { status: "IN_REVIEW", owner: { $ne: me } }] }) : [],
     Notification.countDocuments({ recipient: me, readAt: null }),
   ]);
   for (const a of pending) latest(handoverChanges, a.project, a.updatedAt);
   for (const a of [...pending, ...rejected]) latest(projectChanges, a.project, a.updatedAt);
+
+  const added = await newRecords(user);
+  // A new project that also needs action is one item.
+  for (const [id, at] of added.projects) latest(projectChanges, id, at);
+  const [newClients, newEmployees, newDepartments] = await Promise.all([
+    countUnseen(user.id, "client", added.clients),
+    countUnseen(user.id, "employee", added.employees),
+    countUnseen(user.id, "department", added.departments),
+  ]);
 
   // A ticket counted by several rules is one item. Opening an item removes it until it changes again.
   const [tickets, reviews, myTasks, verify, projects, handovers] = await Promise.all([
@@ -94,7 +135,9 @@ export async function navCounts(user: CurrentUser): Promise<NavCounts> {
   const raw: NavCounts = {
     "/tickets": tickets,
     "/tickets/reviews": reviews,
-    "/clients": duplicates + handovers,
+    "/clients": duplicates + handovers + newClients,
+    "/employees": newEmployees,
+    "/departments": newDepartments,
     "/projects": projects,
     "/my-tasks": myTasks,
     "/tasks": verify,

@@ -59,6 +59,8 @@ const ClientSchema = new Schema(
     /** Project Manager asked to review and approve this client's onboarding. Nominated by Sales when the client is created. */
     projectManager: { type: Schema.Types.ObjectId, ref: "User", default: null },
     status: { type: String, enum: CLIENT_STATUSES, default: "PROSPECT" },
+    /** Why the Project Manager kept it as a draft. Empty in every other status. */
+    statusNote: { type: String, trim: true, default: "", maxlength: 1000 },
 
     // Derived (never set by clients of the API)
     normName: { type: String, default: "" },

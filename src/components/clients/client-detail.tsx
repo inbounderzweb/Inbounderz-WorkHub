@@ -21,12 +21,14 @@ import { FormRow } from "@/components/shared/form-row";
 import { ProjectStatusBadge } from "@/components/shared/badges";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { api, fetcher, qs } from "@/lib/http";
+import { isUnapprovedClient } from "@/lib/constants";
 import { handleFormError } from "@/lib/form";
 import { formatDay } from "@/lib/dates";
 import type { AddressDTO, ClientContactDTO, ClientDTO, ClientHistoryDTO, ClientProjectDTO, Paginated } from "@/types/dto";
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { ProjectApprovalDialog } from "@/components/projects/project-approval-dialog";
 import { ClientApprovalDialog } from "./client-approval-dialog";
+import { ClientApprovalStage, ClientStatusActions } from "./client-approval-stage";
 import { ClientDepartments } from "./client-departments";
 import { ClientStageBadge } from "./client-badges";
 import { ClientFormDialog } from "./client-form-dialog";
@@ -231,7 +233,8 @@ export function ClientDetail({ id }: { id: string }) {
           </div>
           <div className="flex flex-wrap gap-2">
             {c.can?.update ? <Button variant="outline" onClick={() => setEditOpen(true)}><Pencil /> Edit</Button> : null}
-            {c.can?.changeStatus && c.status === "PROSPECT" && (me.role === "PROJECT_MANAGER" || me.role === "SUPER_ADMIN") ? <Button onClick={() => setApproveOpen(true)}><CheckCircle2 /> Approve</Button> : null}
+            <ClientStatusActions client={c} canReview={me.role === "PROJECT_MANAGER" || me.role === "SUPER_ADMIN"} onChanged={() => mutate()} />
+            {c.can?.changeStatus && isUnapprovedClient(c.status) && (me.role === "PROJECT_MANAGER" || me.role === "SUPER_ADMIN") ? <Button onClick={() => setApproveOpen(true)}><CheckCircle2 /> Approve</Button> : null}
             {c.can?.archive ? (
               <Button variant="outline" onClick={() => setArchiveOpen(true)}>{archived ? <><ArchiveRestore /> Restore</> : <><Archive /> Archive</>}</Button>
             ) : null}
@@ -239,13 +242,15 @@ export function ClientDetail({ id }: { id: string }) {
         </div>
       </div>
 
+      <ClientApprovalStage client={c} />
+
       <Tabs value={tab} onValueChange={setTab} className="gap-4">
         <TabsList className="flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           {full ? <TabsTrigger value="contacts">Contacts</TabsTrigger> : null}
           {full ? <TabsTrigger value="requirements">Service Requirements</TabsTrigger> : null}
           {full ? <TabsTrigger value="departments">Departments</TabsTrigger> : null}
-          {c.status !== "PROSPECT" ? <TabsTrigger value="projects">Projects{c.projectCount !== undefined ? ` (${c.projectCount})` : ""}</TabsTrigger> : null}
+          {!isUnapprovedClient(c.status) ? <TabsTrigger value="projects">Projects{c.projectCount !== undefined ? ` (${c.projectCount})` : ""}</TabsTrigger> : null}
           {full ? <TabsTrigger value="history">History</TabsTrigger> : null}
         </TabsList>
 
@@ -286,7 +291,7 @@ export function ClientDetail({ id }: { id: string }) {
         {full ? <TabsContent value="contacts"><Contacts client={c} /></TabsContent> : null}
         {full ? <TabsContent value="requirements"><ClientRequirements client={c} /></TabsContent> : null}
         <TabsContent value="departments"><ClientDepartments client={c} onSaved={() => mutate()} /></TabsContent>
-        {c.status !== "PROSPECT" ? <TabsContent value="projects"><Projects clientId={c.id} /></TabsContent> : null}
+        {!isUnapprovedClient(c.status) ? <TabsContent value="projects"><Projects clientId={c.id} /></TabsContent> : null}
         {full ? <TabsContent value="history"><History clientId={c.id} /></TabsContent> : null}
       </Tabs>
 

@@ -11,6 +11,6 @@ export default async function EmployeeDetailPage({ params }: PageProps<"/employe
   if (!/^[a-f\d]{24}$/i.test(id)) notFound();
   const user = await requireModule("employees");
   if (id === user.id) redirect("/profile");
-  if (!hasPermission(user.role, "employee:read")) redirect("/forbidden");
+  if (!hasPermission(user, "employee:read")) redirect("/forbidden");
   return <EmployeeProfile employeeId={id} />;
 }

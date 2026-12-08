@@ -26,6 +26,7 @@ import type {
 import { Department, Project, Task, User } from "@/models";
 import type { DepartmentDetailDTO, DepartmentDTO, DepartmentOptionDTO, Paginated } from "@/types/dto";
 import { headedDepartmentIds, includesId, oid, visibleDepartmentIds, type Filter } from "./scope";
+import { markSeen } from "./seen.service";
 import { iso, toTaskSummary, toUserRef, USER_REF_FIELDS } from "./mappers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -81,7 +82,7 @@ function toDepartmentDTO(d: any, counts: Counts): DepartmentDTO {
 }
 
 async function assertVisible(actor: CurrentUser, id: string) {
-  if (!hasPermission(actor.role, "department:read")) throw forbidden();
+  if (!hasPermission(actor, "department:read")) throw forbidden();
   const visible = await visibleDepartmentIds(actor);
   if (!includesId(visible, id)) throw notFound("Department not found");
 }
@@ -131,9 +132,9 @@ export async function listDepartments(
   actor: CurrentUser,
   query: ListQuery
 ): Promise<Paginated<DepartmentDTO> | DepartmentOptionDTO[]> {
-  if (!hasPermission(actor.role, "department:read")) throw forbidden();
+  if (!hasPermission(actor, "department:read")) throw forbidden();
   // Task and ticket creators may direct work to any active department, so the picker isn't scoped to their own.
-  const forTasks = query.all && query.forTasks && (hasPermission(actor.role, "task:manage") || hasPermission(actor.role, "ticket:create"));
+  const forTasks = query.all && query.forTasks && (hasPermission(actor, "task:manage") || hasPermission(actor, "ticket:create"));
   const visible = forTasks ? null : await visibleDepartmentIds(actor);
   const and: Filter[] = [];
   if (visible) and.push({ _id: { $in: visible } });
@@ -179,7 +180,7 @@ async function permissionsFor(actor: CurrentUser, departmentId: string) {
   return {
     edit: isSA,
     assignHead: isSA,
-    assignLeaders: isSA || (isHead && hasPermission(actor.role, "department:assign-leaders")),
+    assignLeaders: isSA || (isHead && hasPermission(actor, "department:assign-leaders")),
     manageMembers: isSA,
     delete: isSA,
   };
@@ -192,6 +193,7 @@ export async function getDepartment(actor: CurrentUser, id: string): Promise<Dep
     .populate("teamLeaders", USER_REF_FIELDS).populate("projectManagers", USER_REF_FIELDS)
     .lean();
   if (!dept) throw notFound("Department not found");
+  markSeen(actor.id, "department", dept._id);
 
   const _id = dept._id;
   const now = new Date();
@@ -269,7 +271,7 @@ async function validPms(ids: string[] | undefined) {
 }
 
 export async function createDepartment(actor: CurrentUser, input: CreateInput): Promise<DepartmentDTO> {
-  if (!hasPermission(actor.role, "department:create")) throw forbidden();
+  if (!hasPermission(actor, "department:create")) throw forbidden();
   await assertUniqueNameCode(input.name, input.code);
   await validateLeadership({ head: input.head || null, teamLeaders: input.teamLeaders }, null);
 
@@ -449,7 +451,7 @@ export async function manageDepartmentMembers(
   id: string,
   input: MembersInput
 ): Promise<{ added: number; removed: number }> {
-  if (!hasPermission(actor.role, "department:manage-members")) throw forbidden();
+  if (!hasPermission(actor, "department:manage-members")) throw forbidden();
   const dept = await Department.findById(id).select("name status");
   if (!dept) throw notFound("Department not found");
 
@@ -507,7 +509,7 @@ export async function manageDepartmentMembers(
 }
 
 export async function deleteDepartment(actor: CurrentUser, id: string): Promise<void> {
-  if (!hasPermission(actor.role, "department:delete")) throw forbidden();
+  if (!hasPermission(actor, "department:delete")) throw forbidden();
   const dept = await Department.findById(id).select("name code");
   if (!dept) throw notFound("Department not found");
 

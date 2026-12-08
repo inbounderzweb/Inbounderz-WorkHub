@@ -4,7 +4,8 @@ import { SettingsView } from "@/components/settings/settings-view";
 
 export const metadata: Metadata = { title: "Settings" };
 
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
   await requirePermission("settings:manage");
-  return <SettingsView />;
+  const { tab } = await searchParams;
+  return <SettingsView initialTab={tab === "access" || tab === "audit" ? tab : "roles"} />;
 }

@@ -128,13 +128,8 @@ async function main() {
     });
     await check("revoking View team workload blocks a role", async () => {
       const me = await actor("EMP4", "EMPLOYEE", String(legacy._id));
-      const { setRuntimePermissions } = await import("@/lib/permissions");
-      setRuntimePermissions({ EMPLOYEE: ROLE_PERMISSIONS.EMPLOYEE.filter((p) => p !== "workload:view") });
-      try {
-        await assert.rejects(workloadEmployees(me, workloadEmployeesQuerySchema.parse({})), /permission/i);
-      } finally {
-        setRuntimePermissions({ EMPLOYEE: ROLE_PERMISSIONS.EMPLOYEE });
-      }
+      const revoked = { ...me, permissions: me.permissions.filter((p) => p !== "workload:view") };
+      await assert.rejects(workloadEmployees(revoked, workloadEmployeesQuerySchema.parse({})), /permission/i);
     });
   } finally {
     await mongoose.disconnect();

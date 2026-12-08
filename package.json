@@ -25,6 +25,7 @@
     "test:handover": "node scripts/test-handover.mjs",
     "test:department-workflow": "tsx scripts/test-department-workflow.ts",
     "test:department-modules": "tsx scripts/test-department-modules.ts",
+    "test:user-access": "tsx scripts/test-user-access.ts",
     "test:onboarding-transactions": "tsx scripts/test-onboarding-transactions.ts",
     "test:client-migration": "node scripts/test-client-migration.mjs",
     "test:onboarding-ui": "node scripts/test-onboarding-ui.mjs"

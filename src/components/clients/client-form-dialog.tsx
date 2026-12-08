@@ -19,7 +19,7 @@ import { EmployeePicker } from "@/components/shared/employee-picker";
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useEmployeeOptions } from "@/hooks/use-options";
-import { BUSINESS_CATEGORIES, CURRENCIES, DEFAULT_CURRENCY, humanize } from "@/lib/constants";
+import { BUSINESS_CATEGORIES, CURRENCIES, DEFAULT_CURRENCY, humanize, isUnapprovedClient } from "@/lib/constants";
 import { api, ApiClientError, fetcher } from "@/lib/http";
 import { hasPermission } from "@/lib/permissions";
 import { handleFormError } from "@/lib/form";
@@ -137,7 +137,7 @@ function ClientFormContents({
   const isAdmin = me.role === "SUPER_ADMIN";
   // Create: Admin and Sales may fill restricted data. Edit: whatever the server says this user may change.
   // Anyone allowed to create clients gets the full onboarding form (billing/GST and service requirements), not just the Sales role.
-  const canRestricted = isEdit ? !!client.can?.editRestricted : isAdmin || me.role === "SALES_EXECUTIVE" || hasPermission(me.role, "client:create");
+  const canRestricted = isEdit ? !!client.can?.editRestricted : isAdmin || me.role === "SALES_EXECUTIVE" || hasPermission(me, "client:create");
   const canApprove = me.role === "SUPER_ADMIN" || me.role === "PROJECT_MANAGER";
   const canStatus = isEdit ? !!client.can?.changeStatus : true;
   const canArchive = isEdit ? !!client.can?.archive : false;
@@ -316,7 +316,7 @@ function ClientFormContents({
                 <Select value={field.value ?? "ACTIVE"} onValueChange={field.onChange}>
                   <SelectTrigger id="c-status"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {(["PROSPECT", ...((!client || client.status === "PROSPECT") && !canApprove ? [] : ["ACTIVE"]), "INACTIVE", ...(canArchive ? ["ARCHIVED"] : [])] as string[]).map((s) => <SelectItem key={s} value={s}>{humanize(s)}</SelectItem>)}
+                    {([...(client?.status === "DRAFT" ? ["DRAFT"] : []), "PROSPECT", ...((!client || isUnapprovedClient(client.status)) && !canApprove ? [] : ["ACTIVE"]), ...(client?.status === "DRAFT" ? [] : ["INACTIVE"]), ...(canArchive ? ["ARCHIVED"] : [])] as string[]).map((s) => <SelectItem key={s} value={s}>{humanize(s)}</SelectItem>)}
                   </SelectContent>
                 </Select>
               )} />

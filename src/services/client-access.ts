@@ -67,8 +67,8 @@ export async function clientVisibilityFilter(user: CurrentUser): Promise<Filter>
 
 /** Field/permission level for a user on a client they can see. Call only for visible clients. */
 export function clientRights(user: CurrentUser, client: { salesOwner?: unknown }): ClientRights {
-  const mayUpdate = hasPermission(user.role, "client:update");
-  const manage = hasPermission(user.role, "client:manage");
+  const mayUpdate = hasPermission(user, "client:update");
+  const manage = hasPermission(user, "client:manage");
   if (isAdmin(user)) {
     return { level: "FULL", update: true, editRestricted: true, changeOwner: true, changeStatus: true, archive: true, manage };
   }
@@ -82,7 +82,7 @@ export function clientRights(user: CurrentUser, client: { salesOwner?: unknown }
   }
   // Owner of the client (they created it): same rights as an owning Sales Executive, whatever their role.
   const owns = String((client.salesOwner as { _id?: unknown } | null)?._id ?? client.salesOwner ?? "") === user.id;
-  if (owns && hasPermission(user.role, "client:create")) {
+  if (owns && hasPermission(user, "client:create")) {
     return { level: "FULL", update: mayUpdate, editRestricted: mayUpdate, changeOwner: false, changeStatus: mayUpdate, archive: false, manage };
   }
   if (user.role === "DEPARTMENT_HEAD" || user.role === "TEAM_LEADER") return { ...NO_RIGHTS, level: "LIMITED" };

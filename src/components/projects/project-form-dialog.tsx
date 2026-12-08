@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import useSWR from "swr";
@@ -30,6 +30,7 @@ import type { ClientDepartmentsDTO, ClientDTO, EmployeeOptionDTO, Paginated, Pro
 type Member = { user: string; department: string; projectRole: "LEAD" | "MEMBER" | "REVIEWER" | "OBSERVER" };
 
 const STEPS = ["Details", "Departments & team", "Review"] as const;
+type FilledField = "name" | "description" | "notes" | "budget" | "manager" | "departments";
 
 function initialMembers(p?: ProjectDTO & Partial<Pick<ProjectDetailDTO, "members">>): Member[] {
   return (p?.members ?? [])
@@ -173,31 +174,49 @@ function ProjectFormContents({
   const members = watchedMembers as Member[];
   const activeDepts = useMemo(() => (departments ?? []).filter((d) => d.status === "ACTIVE"), [departments]);
 
-  // Create only: every client in the list, and picking one fills in the project from the client's own records.
-  const { data: clientList } = useSWR<Paginated<ClientDTO>>(open && !isEdit ? `/api/clients${qs({ pageSize: 100, sort: "name" })}` : null, fetcher, { revalidateOnFocus: false });
-  const clientOptions = (clientList?.items ?? []).filter((c) => c.status !== "ARCHIVED");
+  // Create only: approved (Active) clients. Picking one fills in the project from the client's own records.
+  const { data: clientList } = useSWR<Paginated<ClientDTO>>(open && !isEdit ? `/api/clients${qs({ pageSize: 100, sort: "name", status: "ACTIVE" })}` : null, fetcher, { revalidateOnFocus: false });
+  const clientOptions = clientList?.items ?? [];
   const [clientLoading, setClientLoading] = useState(false);
   const selectedClientRef = useWatch({ control, name: "clientRef" }) ?? "";
 
+  // What the last chosen client filled in, so switching clients replaces it without touching your own edits.
+  const filled = useRef<Partial<Record<FilledField, string>>>({});
+  const defaultManager = me.role === "PROJECT_MANAGER" ? me.id : "";
+
+  function autoFill(field: FilledField, value: string | number | string[] | null) {
+    const empty = { name: "", description: "", notes: "", budget: null, manager: defaultManager, departments: [] }[field];
+    const current = JSON.stringify(getValues(field) ?? empty);
+    if (current !== JSON.stringify(empty) && current !== filled.current[field]) return;
+    const next = value ?? empty;
+    setValue(field, next as never, { shouldValidate: formState.isSubmitted });
+    filled.current[field] = JSON.stringify(next);
+    if (field === "departments") setValue("members", (getValues("members") ?? []).filter((m) => (next as string[]).includes(m.department)));
+  }
+
   async function pickClient(id: string) {
     const c = clientOptions.find((x) => x.id === id);
-    if (!c) return;
-    setValue("clientRef", id); setValue("client", c.name, { shouldValidate: formState.isSubmitted });
+    setValue("clientRef", c ? id : "");
+    setValue("client", c?.name ?? "", { shouldValidate: formState.isSubmitted });
     setClientLoading(true);
     try {
-      const [reqs, depts] = await Promise.all([
-        api<RequirementDTO[]>(`/api/clients/${id}/requirements`).catch(() => [] as RequirementDTO[]),
-        api<ClientDepartmentsDTO>(`/api/clients/${id}/departments`).catch(() => null),
-      ]);
+      const [reqs, depts] = c
+        ? await Promise.all([
+            api<RequirementDTO[]>(`/api/clients/${id}/requirements`).catch(() => [] as RequirementDTO[]),
+            api<ClientDepartmentsDTO>(`/api/clients/${id}/departments`).catch(() => null),
+          ])
+        : [[] as RequirementDTO[], null];
       const live = reqs.filter((r) => r.status !== "NOT_PROCEEDING");
-      if (!getValues("name")) setValue("name", `${c.name} project`, { shouldValidate: formState.isSubmitted });
-      setValue("description", live.map((r) => `${serviceLabel(r.serviceType)}: ${r.summary}`).join("\n").slice(0, 5000));
       const total = live.reduce((sum, r) => sum + (r.proposedBudget ?? 0), 0);
-      if (total > 0) setValue("budget", total);
-      if (c.notes) setValue("notes", c.notes);
-      const deptIds = (depts?.items ?? []).map((d) => d.department.id).filter((d) => activeDepts.some((a) => a.id === d));
-      if (deptIds.length) { setValue("departments", deptIds); setValue("members", []); }
-      toast.success(`Details filled in from ${c.name}`, { description: "Check them and change anything you need." });
+      // Super Admin only: for a Project Manager, switching this would silently hand the project to someone else.
+      const managerId = me.role === "SUPER_ADMIN" ? c?.projectManager?.id : undefined;
+      autoFill("name", c ? `${c.name} project` : null);
+      autoFill("manager", managerId && pms?.some((p) => p.id === managerId) ? managerId : null);
+      autoFill("description", live.map((r) => `${serviceLabel(r.serviceType)}: ${r.summary}`).join("\n").slice(0, 5000));
+      autoFill("budget", total > 0 ? total : null);
+      autoFill("notes", c?.notes ?? null);
+      autoFill("departments", (depts?.items ?? []).map((d) => d.department.id).filter((d) => activeDepts.some((a) => a.id === d)));
+      if (c) toast.success(`Details filled in from ${c.name}`, { description: "Check them and change anything you need." });
     } finally { setClientLoading(false); }
   }
 
@@ -269,12 +288,9 @@ function ProjectFormContents({
 
   const details = (
     <div className="grid gap-4 sm:grid-cols-2">
-      <FormRow label="Project name" htmlFor="p-name" required error={e.name?.message} className="sm:col-span-2">
-        <Input id="p-name" placeholder="e.g. Acme website redesign" aria-invalid={!!e.name} {...register("name")} />
-      </FormRow>
-      <FormRow label="Client" htmlFor="p-client" error={e.client?.message} description={!isEdit && clientLoading ? "Filling in details…" : undefined}>
+      <FormRow label="Client" htmlFor="p-client" error={e.client?.message} description={isEdit ? undefined : clientLoading ? "Filling in details…" : clientList && !clientOptions.length ? "No approved clients yet. A client appears here once it is approved." : "Choose an approved client first to fill in the details below."} className="sm:col-span-2">
         {isEdit ? <Input id="p-client" placeholder="Client or internal" {...register("client")} /> : (
-          <Select value={selectedClientRef || "__none"} onValueChange={(v) => { if (v === "__none") { setValue("clientRef", ""); setValue("client", ""); } else void pickClient(v); }} disabled={clientLoading}>
+          <Select value={selectedClientRef || "__none"} onValueChange={(v) => void pickClient(v === "__none" ? "" : v)} disabled={clientLoading}>
             <SelectTrigger id="p-client" className="w-full"><SelectValue placeholder={clientList ? "Select a client" : "Loading clients…"} /></SelectTrigger>
             <SelectContent>
               <SelectItem value="__none">No client / internal</SelectItem>
@@ -282,6 +298,9 @@ function ProjectFormContents({
             </SelectContent>
           </Select>
         )}
+      </FormRow>
+      <FormRow label="Project name" htmlFor="p-name" required error={e.name?.message}>
+        <Input id="p-name" placeholder="e.g. Acme website redesign" aria-invalid={!!e.name} {...register("name")} />
       </FormRow>
       {me.role === "SUPER_ADMIN" || (me.role === "PROJECT_MANAGER" && !isEdit) ? (
         <FormRow label="Project manager" htmlFor="p-manager" required error={e.manager?.message} description={me.role === "PROJECT_MANAGER" ? "You by default. Choose another Project Manager to hand this project to them." : undefined}>

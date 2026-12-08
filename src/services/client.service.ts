@@ -8,7 +8,7 @@ import { withTransaction } from "@/lib/transaction";
 import { notify } from "@/lib/notify";
 import { getRoleByKey } from "@/lib/roles";
 import { hasPermission } from "@/lib/permissions";
-import { CLIENT_NAME_SIMILARITY_THRESHOLD, type ClientHistoryAction, type ClientStatus, type ProjectStatus } from "@/lib/constants";
+import { CLIENT_NAME_SIMILARITY_THRESHOLD, isUnapprovedClient, type ClientHistoryAction, type ClientStatus, type ProjectStatus } from "@/lib/constants";
 import { validateGstin, GST_STATE_NAMES } from "@/lib/gst";
 import {
   classifyDuplicate,
@@ -39,6 +39,7 @@ import { auditRequirementSync, insertRequirements, prepareNewRequirements, syncR
 import { loadVisible, POPULATE_PEOPLE, requireFull, touch } from "./client-core";
 import { clientRights, clientVisibilityFilter, roleViewLevel, type ClientRights } from "./client-access";
 import { iso, toUserRef, USER_REF_FIELDS } from "./mappers";
+import { markSeen } from "./seen.service";
 import { clientDepartmentGaps } from "./client-department.service";
 import { oid, type Filter } from "./scope";
 
@@ -105,6 +106,7 @@ function toClientDTO(c: any, rights: ClientRights, extra: { projectCount?: numbe
     gst: rights.hideBilling ? { gstin: "", legalName: "", stateCode: "", stateName: "" } : { gstin, legalName: c.gst?.legalName ?? "", stateCode: c.gst?.stateCode ?? "", stateName: GST_STATE_NAMES[c.gst?.stateCode ?? ""] ?? "" },
     defaultCurrency: c.defaultCurrency,
     notes: c.notes ?? "",
+    statusNote: c.statusNote ?? "",
     createdBy: toUserRef(c.createdBy),
     updatedBy: toUserRef(c.updatedBy),
     createdAt: iso(c.createdAt)!,
@@ -204,10 +206,10 @@ async function toMatchDTOs(user: CurrentUser, hits: FoundHit[]): Promise<Duplica
 }
 
 export async function checkDuplicates(user: CurrentUser, input: z.output<typeof checkDuplicatesSchema>) {
-  if (!hasPermission(user.role, "client:create") && !hasPermission(user.role, "client:update")) throw forbidden();
+  if (!hasPermission(user, "client:create") && !hasPermission(user, "client:update")) throw forbidden();
   const hits = await findDuplicates(input, input.excludeId || null);
   const duplicates = await toMatchDTOs(user, hits);
-  return { duplicates, blocked: duplicates.some((d) => d.level === "BLOCK"), canOverride: hasPermission(user.role, "client:manage") };
+  return { duplicates, blocked: duplicates.some((d) => d.level === "BLOCK"), canOverride: hasPermission(user, "client:manage") };
 }
 
 /**
@@ -220,7 +222,7 @@ async function enforceDuplicatePolicy(
   input: { acknowledgeDuplicates: boolean; duplicateOverrideReason: string }
 ): Promise<{ overridden: boolean; acknowledged: boolean }> {
   if (!hits.length) return { overridden: false, acknowledged: false };
-  const canOverride = hasPermission(user.role, "client:manage");
+  const canOverride = hasPermission(user, "client:manage");
   const blocked = hits.some((h) => h.level === "BLOCK");
   if (blocked) {
     if (canOverride && input.duplicateOverrideReason.length >= MIN_OVERRIDE_REASON) return { overridden: true, acknowledged: false };
@@ -319,7 +321,7 @@ async function resolveProjectManager(id: string | null): Promise<Types.ObjectId 
 }
 
 export async function createClient(user: CurrentUser, input: CreateInput): Promise<ClientDTO> {
-  if (!hasPermission(user.role, "client:create")) throw forbidden();
+  if (!hasPermission(user, "client:create")) throw forbidden();
   if (input.status === "ARCHIVED") throw unprocessable("A new client cannot be archived", { status: "Choose another status" });
   const owner = await resolveOwner(user, input.salesOwner || null);
   const projectManager = await resolveProjectManager(input.projectManager || null);
@@ -352,7 +354,7 @@ export async function createClient(user: CurrentUser, input: CreateInput): Promi
     salesOwner: owner,
     projectManager,
     // Only a Project Manager or Admin approves a client, so everyone else always creates a prospect.
-    status: ((input.status === "ACTIVE" && !["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role) ? "PROSPECT" : input.status) ?? "PROSPECT") as ClientStatus,
+    status: ((input.status === "DRAFT" || (input.status === "ACTIVE" && !["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role)) ? "PROSPECT" : input.status) ?? "PROSPECT") as ClientStatus,
     ...derived(input),
     ...(key ? { dedupeKey: key } : {}),
     createdBy: oid(user.id),
@@ -379,7 +381,7 @@ export async function createClient(user: CurrentUser, input: CreateInput): Promi
     // Two people creating the same client at once: the unique key decided; report it as the block it is.
     if (isDedupeCollision(err)) {
       const again = await findDuplicates(input);
-      throw conflictWith("A client with the same email and phone already exists", { code: "DUPLICATE_BLOCK", duplicates: await toMatchDTOs(user, again), canOverride: hasPermission(user.role, "client:manage"), minReasonLength: MIN_OVERRIDE_REASON });
+      throw conflictWith("A client with the same email and phone already exists", { code: "DUPLICATE_BLOCK", duplicates: await toMatchDTOs(user, again), canOverride: hasPermission(user, "client:manage"), minReasonLength: MIN_OVERRIDE_REASON });
     }
     throw err;
   }
@@ -407,6 +409,7 @@ export async function createClient(user: CurrentUser, input: CreateInput): Promi
 
 export async function getClient(user: CurrentUser, id: string): Promise<ClientDTO> {
   const { client, rights } = await loadVisible(user, id);
+  markSeen(user.id, "client", client._id);
   const projectCount = rights.level === "FULL" ? await Project.countDocuments({ clientRef: client._id }) : undefined;
   const latestProjectStatus = rights.level === "FULL" ? (await latestProjectStatuses([client._id])).get(String(client._id)) ?? null : undefined;
   return toClientDTO(client, rights, { projectCount, latestProjectStatus });
@@ -449,7 +452,7 @@ const RESTRICTED_INPUT_KEYS = ["gst", "billingAddress", "billingSameAsBusiness",
 
 export async function updateClient(user: CurrentUser, id: string, input: UpdateInput): Promise<ClientDTO> {
   const { client, rights } = await loadVisible(user, id);
-  if (!rights.update || !hasPermission(user.role, "client:update")) throw forbidden("You cannot edit this client");
+  if (!rights.update || !hasPermission(user, "client:update")) throw forbidden("You cannot edit this client");
 
   for (const k of RESTRICTED_INPUT_KEYS) {
     if (input[k] !== undefined && !rights.editRestricted) throw forbidden("Only an Admin or the owning Sales Executive can change GST, billing or currency details");
@@ -460,8 +463,16 @@ export async function updateClient(user: CurrentUser, id: string, input: UpdateI
   if (input.status !== undefined && input.status !== client.status) {
     if (!rights.changeStatus) throw forbidden("You cannot change this client's status");
     if ((input.status === "ARCHIVED" || client.status === "ARCHIVED") && !rights.archive) throw forbidden("Only an Admin can archive or restore a client");
-    // Approving a prospect needs an owner for every department the client's work involves.
-    if (input.status === "ACTIVE" && client.status === "PROSPECT") {
+    const approver = ["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role);
+    if (input.status === "DRAFT") {
+      if (client.status !== "PROSPECT") throw unprocessable("Only a client waiting for approval can be moved to draft", { status: "Not waiting for approval" });
+      if (!approver) throw forbidden("Only a Project Manager or Admin can move a client to draft");
+      if ((input.reason ?? "").trim().length < 3) throw unprocessable("Say why this client is being kept as a draft", { reason: "Give a reason" });
+    }
+    // A draft is resubmitted or approved; any other route would skip the approval.
+    if (client.status === "DRAFT" && !["PROSPECT", "ACTIVE", "ARCHIVED"].includes(input.status)) throw unprocessable("Submit this draft for approval first", { status: "Choose Prospect" });
+    // Approving a client needs an owner for every department the client's work involves.
+    if (input.status === "ACTIVE" && isUnapprovedClient(client.status)) {
       if (!["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role)) throw forbidden("Only a Project Manager or Admin can approve a client");
       const gaps = await clientDepartmentGaps(client._id);
       if (gaps.length) throw unprocessable(`Department ownership missing: ${gaps.map((g) => `${g.department} (${g.reason})`).join(", ")}. Assign a person to each before approving.`, { status: gaps.map((g) => `${g.department}: ${g.reason}`).join("; ") });
@@ -513,6 +524,7 @@ export async function updateClient(user: CurrentUser, id: string, input: UpdateI
 
   const keyAffected = ["email", "phone", "status"].some((f) => f in changes);
   const set: any = { ...derived(next), updatedBy: oid(user.id) };
+  if ("status" in changes) set.statusNote = next.status === "DRAFT" ? input.reason.trim() : "";
   for (const f of Object.keys(input)) {
     if (["name", "contactPerson", "contactDesignation", "contactEmail", "contactPhone", "alternatePhone", "email", "phone", "businessCategory", "website", "notes", "defaultCurrency", "billingSameAsBusiness", "status", "alternateContact", "businessAddress", "billingAddress", "gst", "salesOwner", "projectManager"].includes(f) && f in next) set[f] = next[f];
   }
@@ -544,7 +556,7 @@ export async function updateClient(user: CurrentUser, id: string, input: UpdateI
     });
   } catch (err) {
     if (isDedupeCollision(err)) {
-      throw conflictWith("A client with the same email and phone already exists", { code: "DUPLICATE_BLOCK", duplicates: await toMatchDTOs(user, await findDuplicates({ name: next.name, email: next.email, phone: next.phone }, id)), canOverride: hasPermission(user.role, "client:manage"), minReasonLength: MIN_OVERRIDE_REASON });
+      throw conflictWith("A client with the same email and phone already exists", { code: "DUPLICATE_BLOCK", duplicates: await toMatchDTOs(user, await findDuplicates({ name: next.name, email: next.email, phone: next.phone }, id)), canOverride: hasPermission(user, "client:manage"), minReasonLength: MIN_OVERRIDE_REASON });
     }
     throw err;
   }
@@ -556,7 +568,13 @@ export async function updateClient(user: CurrentUser, id: string, input: UpdateI
     await notify({ recipients: [next.projectManager], actorId: user.id, type: "CLIENT", title: "New client onboarding request", message: `${user.name} asked you to review ${client.name} (${client.clientCode}).`, link: `/clients/${client._id}`, entityType: "Client", entityId: client._id });
   }
   // The Sales owner is told as soon as their onboarding request is approved.
-  if (changes.status && client.status === "PROSPECT" && next.status === "ACTIVE") {
+  if (changes.status && next.status === "DRAFT") {
+    await notify({ recipients: [client.salesOwner?._id ?? client.salesOwner], actorId: user.id, type: "CLIENT", title: "Client kept as draft", message: `${user.name} has not approved ${client.name} (${client.clientCode}) yet: ${input.reason.trim().slice(0, 300)}`, link: `/clients/${client._id}`, entityType: "Client", entityId: client._id });
+  }
+  if (changes.status && client.status === "DRAFT" && next.status === "PROSPECT") {
+    await notify({ recipients: [next.projectManager?._id ?? next.projectManager], actorId: user.id, type: "CLIENT", title: "Client submitted for approval again", message: `${user.name} resubmitted ${client.name} (${client.clientCode}).`, link: `/clients/${client._id}`, entityType: "Client", entityId: client._id });
+  }
+  if (changes.status && isUnapprovedClient(client.status) && next.status === "ACTIVE") {
     await notify({ recipients: [client.salesOwner?._id ?? client.salesOwner], actorId: user.id, type: "CLIENT", title: "Client onboarding approved", message: `${user.name} approved ${client.name} (${client.clientCode}). The client is now active and ready for projects.`, link: `/clients/${client._id}`, entityType: "Client", entityId: client._id });
   }
   if (ownerChange) {
@@ -653,7 +671,7 @@ export async function removeContact(user: CurrentUser, id: string, contactId: st
 /* ------------------------------------------------------------------ */
 
 function requireManage(user: CurrentUser) {
-  if (!hasPermission(user.role, "client:manage")) throw forbidden();
+  if (!hasPermission(user, "client:manage")) throw forbidden();
 }
 
 export async function listDuplicateReviews(user: CurrentUser, query: z.output<typeof duplicateReviewQuerySchema>): Promise<Paginated<DuplicateReviewDTO>> {

@@ -2,6 +2,7 @@ import { cn } from "@/lib/utils";
 import { humanize, type ClientStatus, type ProjectStatus } from "@/lib/constants";
 
 const STYLES: Record<ClientStatus, string> = {
+  DRAFT: "border-slate-300 bg-slate-100 text-slate-700",
   PROSPECT: "border-sky-200 bg-sky-50 text-sky-700",
   ACTIVE: "border-emerald-200 bg-emerald-50 text-emerald-700",
   INACTIVE: "border-slate-200 bg-slate-100 text-slate-600",

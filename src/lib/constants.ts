@@ -241,8 +241,10 @@ export type Availability = "AVAILABLE" | "LIMITED" | "FULL";
 /* Clients                                                             */
 /* ------------------------------------------------------------------ */
 
-export const CLIENT_STATUSES = ["PROSPECT", "ACTIVE", "INACTIVE", "ARCHIVED"] as const;
+export const CLIENT_STATUSES = ["DRAFT", "PROSPECT", "ACTIVE", "INACTIVE", "ARCHIVED"] as const;
 export type ClientStatus = (typeof CLIENT_STATUSES)[number];
+/** Not approved yet: waiting for the Project Manager (PROSPECT) or sent back by them (DRAFT). */
+export const isUnapprovedClient = (status: ClientStatus) => status === "PROSPECT" || status === "DRAFT";
 
 /** INR is the default; amounts are always stored with their own currency code, never mixed. */
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD", "AUD", "CAD"] as const;

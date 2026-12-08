@@ -48,7 +48,7 @@ export function ClientRequirements({ client }: { client: ClientDTO }) {
       {data.some((r) => r.linkedProject) ? <ul className="space-y-1 text-sm">{data.filter((r) => r.linkedProject).map((r) => <li key={r.id}>{serviceLabel(r.serviceType)}: <Link className="underline" href={`/projects/${r.linkedProject!.id}`}>{r.linkedProject!.code} · {r.linkedProject!.name}</Link></li>)}</ul> : null}
       <div className="flex flex-wrap gap-2">
         {writable ? <Button disabled={busy || !dirty} onClick={save}>Save requirements</Button> : null}
-        {writable && hasPermission(me.role, "project:handover") ? <Button variant="outline" disabled={busy || dirty || !data.some((r) => r.status === "APPROVED" && !r.linkedProject)} onClick={() => setCreating(true)}>Create project</Button> : null}
+        {writable && hasPermission(me, "project:handover") ? <Button variant="outline" disabled={busy || dirty || !data.some((r) => r.status === "APPROVED" && !r.linkedProject)} onClick={() => setCreating(true)}>Create project</Button> : null}
       </div>
       {dirty ? <p className="text-xs text-muted-foreground">Save requirement changes before creating a project.</p> : null}
     </div>

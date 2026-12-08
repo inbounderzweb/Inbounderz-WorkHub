@@ -68,7 +68,7 @@ export function ClientsView() {
           <SelectTrigger className="w-full bg-card sm:w-40" aria-label="Filter by status"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="__all">All status</SelectItem>
-            {["PROSPECT", "ACTIVE", "INACTIVE", ...(me.role === "SUPER_ADMIN" ? ["ARCHIVED"] : [])].map((s) => <SelectItem key={s} value={s}>{humanize(s)}</SelectItem>)}
+            {["DRAFT", "PROSPECT", "ACTIVE", "INACTIVE", ...(me.role === "SUPER_ADMIN" ? ["ARCHIVED"] : [])].map((s) => <SelectItem key={s} value={s}>{humanize(s)}</SelectItem>)}
           </SelectContent>
         </Select>
       </div>
