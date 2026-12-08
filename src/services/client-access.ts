@@ -13,7 +13,7 @@ import { oid, type Filter } from "./scope";
  * Every client API goes through both; the UI only mirrors the result.
  *
  *   Admin             all clients, full detail, everything.
- *   Sales Executive   clients they own: full detail, edit all (except owner reassignment / archive).
+ *   Sales Executive   clients they own: full detail, edit all (except status, owner reassignment, archive).
  *   Project Manager   every client: full detail, edit non-financial data.
  *   Dept Head / Lead  clients of projects visible to them: identity + contact person, read-only.
  *   Everyone else     clients of projects they work on: name, category, website, read-only.
@@ -75,7 +75,7 @@ export function clientRights(user: CurrentUser, client: { salesOwner?: unknown }
   if (user.role === "SALES_EXECUTIVE") {
     const owns = String((client.salesOwner as { _id?: unknown } | null)?._id ?? client.salesOwner ?? "") === user.id;
     if (!owns) return NO_RIGHTS;
-    return { level: "FULL", update: mayUpdate, editRestricted: mayUpdate, changeOwner: false, changeStatus: mayUpdate, archive: false, manage };
+    return { level: "FULL", update: mayUpdate, editRestricted: mayUpdate, changeOwner: false, changeStatus: false, archive: false, manage };
   }
   if (user.role === "PROJECT_MANAGER") {
     return { level: "FULL", update: mayUpdate, editRestricted: false, changeOwner: false, changeStatus: mayUpdate, archive: false, manage };
@@ -83,7 +83,7 @@ export function clientRights(user: CurrentUser, client: { salesOwner?: unknown }
   // Owner of the client (they created it): same rights as an owning Sales Executive, whatever their role.
   const owns = String((client.salesOwner as { _id?: unknown } | null)?._id ?? client.salesOwner ?? "") === user.id;
   if (owns && hasPermission(user, "client:create")) {
-    return { level: "FULL", update: mayUpdate, editRestricted: mayUpdate, changeOwner: false, changeStatus: mayUpdate, archive: false, manage };
+    return { level: "FULL", update: mayUpdate, editRestricted: mayUpdate, changeOwner: false, changeStatus: false, archive: false, manage };
   }
   if (user.role === "DEPARTMENT_HEAD" || user.role === "TEAM_LEADER") return { ...NO_RIGHTS, level: "LIMITED" };
   return NO_RIGHTS;

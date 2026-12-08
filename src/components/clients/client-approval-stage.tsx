@@ -29,7 +29,7 @@ export function ClientStatusActions({ client, canReview, onChanged }: { client: 
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
-  if (!client.can?.changeStatus) return null;
+  if (!client.can?.update) return null;
 
   async function save(status: "DRAFT" | "PROSPECT", note: string, done: string) {
     setBusy(true);
@@ -49,7 +49,7 @@ export function ClientStatusActions({ client, canReview, onChanged }: { client: 
       </Button>
     );
   }
-  if (client.status !== "PROSPECT" || !canReview) return null;
+  if (client.status !== "PROSPECT" || !canReview || !client.can.changeStatus) return null;
   return (
     <>
       <Button variant="outline" onClick={() => setOpen(true)}><FileClock /> Move to draft</Button>

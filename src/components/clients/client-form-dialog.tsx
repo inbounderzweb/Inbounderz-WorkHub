@@ -139,7 +139,7 @@ function ClientFormContents({
   // Anyone allowed to create clients gets the full onboarding form (billing/GST and service requirements), not just the Sales role.
   const canRestricted = isEdit ? !!client.can?.editRestricted : isAdmin || me.role === "SALES_EXECUTIVE" || hasPermission(me, "client:create");
   const canApprove = me.role === "SUPER_ADMIN" || me.role === "PROJECT_MANAGER";
-  const canStatus = isEdit ? !!client.can?.changeStatus : true;
+  const canStatus = isEdit ? !!client.can?.changeStatus : canApprove;
   const canArchive = isEdit ? !!client.can?.archive : false;
   const { mutate } = useSWRConfig();
   const requirementsKey = isEdit ? `/api/clients/${client.id}/requirements` : null;
@@ -186,8 +186,9 @@ function ClientFormContents({
       if (!canStatus) delete body.status;
       if (!isAdmin) delete body.salesOwner;
       body.expectedUpdatedAt = editVersion;
-    } else if (!canRestricted) {
-      for (const k of ["gst", "billingAddress", "billingSameAsBusiness", "defaultCurrency"]) delete body[k];
+    } else {
+      if (!canStatus) delete body.status;
+      if (!canRestricted) for (const k of ["gst", "billingAddress", "billingSameAsBusiness", "defaultCurrency"]) delete body[k];
     }
     try {
       const saved = isEdit

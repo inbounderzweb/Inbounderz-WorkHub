@@ -249,6 +249,8 @@ export type ProjectDetailDTO = ProjectDTO & {
   documents: AttachmentDTO[];
   timeline: { id: string; taskNumber: string; title: string; status: TaskStatus; startDate: string | null; dueDate: string | null; owner: string | null }[];
   can: { edit: boolean; manageTeam: boolean; archive: boolean; createTask: boolean; taskDepartments: string[] };
+  /** Work left before closing. Null unless the viewer manages this project and it is still open. */
+  closure: { openTasks: number; completedTasks: number; openTickets: number; completedTickets: number; ready: boolean } | null;
 };
 
 export type ProjectOptionDTO = {

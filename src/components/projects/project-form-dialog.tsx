@@ -334,14 +334,14 @@ function ProjectFormContents({
           </Select>
         )} />
       </FormRow>
-      <FormRow label="Status" htmlFor="p-status">
+      {me.role === "SUPER_ADMIN" || me.role === "PROJECT_MANAGER" ? <FormRow label="Status" htmlFor="p-status">
         <Controller control={control} name="status" render={({ field }) => (
           <Select value={field.value} onValueChange={field.onChange}>
             <SelectTrigger id="p-status" className="w-full"><SelectValue /></SelectTrigger>
             <SelectContent>{PROJECT_STATUSES.filter((status) => project ? !statusEditError(project.status, status) : !["DRAFT", "HANDOVER_PENDING", "PM_ACCEPTED", "PM_REJECTED"].includes(status)).map((p) => <SelectItem key={p} value={p}>{humanize(p)}</SelectItem>)}</SelectContent>
           </Select>
         )} />
-      </FormRow>
+      </FormRow> : null}
       <FormRow label="Budget (optional)" htmlFor="p-budget" error={e.budget?.message}>
         <Input id="p-budget" type="number" min={0} step="0.01" placeholder="0.00" {...register("budget", { setValueAs: (v) => (v === "" || v === null ? null : Number(v)) })} />
       </FormRow>

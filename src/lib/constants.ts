@@ -173,6 +173,8 @@ export const TICKET_STATUSES = [
 ] as const;
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 export const TICKET_CLOSED_STATUSES: TicketStatus[] = ["COMPLETED", "REJECTED", "CANCELLED"];
+/** Submitted and not finished yet. */
+export const TICKET_OPEN_STATUSES: TicketStatus[] = TICKET_STATUSES.filter((s) => s !== "DRAFT" && !TICKET_CLOSED_STATUSES.includes(s));
 /** Waiting on the target department's Project Manager. */
 export const TICKET_TRIAGE_STATUSES: TicketStatus[] = ["PENDING_APPROVAL", "UNDER_REVIEW", "UNASSIGNED"];
 /** Counts against an employee's capacity. */

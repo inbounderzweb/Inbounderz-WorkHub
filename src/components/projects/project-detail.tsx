@@ -44,6 +44,7 @@ import { ProjectMilestones } from "./project-milestones";
 import { ProjectTeam } from "./project-team";
 import { ProjectTimeline } from "./project-timeline";
 import { ProjectHandover } from "./project-handover";
+import { ProjectClosePanel } from "./project-close";
 import { useCan } from "@/components/providers/user-provider";
 import { TicketFormDialog } from "@/components/tickets/ticket-form-dialog";
 import { useWorkTickets, WorkTicketList } from "@/components/tickets/work-tickets";
@@ -246,6 +247,8 @@ export function ProjectDetail({ id }: { id: string }) {
           </div>
         </TabsContent>
       </Tabs>
+
+      {p.closure ? <ProjectClosePanel project={p} onClosed={() => { refresh(); mutateTickets(); }} /> : null}
 
       {p.can.edit ? <ProjectFormDialog open={editOpen} onOpenChange={setEditOpen} project={p} onSaved={() => mutate()} /> : null}
       {p.can.createTask ? <TaskFormDialog open={taskOpen} onOpenChange={setTaskOpen} projectId={p.id} onSaved={refresh} /> : null}

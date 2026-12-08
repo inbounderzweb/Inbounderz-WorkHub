@@ -353,8 +353,8 @@ export async function createClient(user: CurrentUser, input: CreateInput): Promi
     notes: input.notes,
     salesOwner: owner,
     projectManager,
-    // Only a Project Manager or Admin approves a client, so everyone else always creates a prospect.
-    status: ((input.status === "DRAFT" || (input.status === "ACTIVE" && !["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role)) ? "PROSPECT" : input.status) ?? "PROSPECT") as ClientStatus,
+    // Only a Project Manager or Admin chooses a status; everyone else always creates a prospect.
+    status: ((!["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role) || input.status === "DRAFT" ? "PROSPECT" : input.status) ?? "PROSPECT") as ClientStatus,
     ...derived(input),
     ...(key ? { dedupeKey: key } : {}),
     createdBy: oid(user.id),
@@ -461,7 +461,9 @@ export async function updateClient(user: CurrentUser, id: string, input: UpdateI
     if (!rights.changeOwner) throw forbidden("Only an Admin can reassign the Sales Executive");
   }
   if (input.status !== undefined && input.status !== client.status) {
-    if (!rights.changeStatus) throw forbidden("You cannot change this client's status");
+    // The one step open to whoever can edit the client: sending a returned draft back for approval.
+    const resubmit = client.status === "DRAFT" && input.status === "PROSPECT";
+    if (!rights.changeStatus && !resubmit) throw forbidden("Only a Project Manager or Admin can change a client's status");
     if ((input.status === "ARCHIVED" || client.status === "ARCHIVED") && !rights.archive) throw forbidden("Only an Admin can archive or restore a client");
     const approver = ["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role);
     if (input.status === "DRAFT") {

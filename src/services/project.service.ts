@@ -9,7 +9,9 @@ import { statusEditError } from "@/lib/handover";
 import { hasPermission } from "@/lib/permissions";
 import { getRoleById } from "@/lib/roles";
 import {
+  OPEN_PROJECT_STATUSES,
   OPEN_TASK_STATUSES,
+  TICKET_OPEN_STATUSES,
   type ApprovalMode,
   type MilestoneStatus,
   type ProjectMemberRole,
@@ -26,7 +28,7 @@ import type {
   updateMilestoneSchema,
   updateProjectSchema,
 } from "@/lib/validations/project";
-import { AuditLog, Client, Department, Milestone, Project, ProjectMember, Task, TaskActivity, User } from "@/models";
+import { AuditLog, Client, Department, Milestone, Project, ProjectMember, Task, TaskActivity, Ticket, User } from "@/models";
 import type {
   ActivityDTO,
   MilestoneDTO,
@@ -78,6 +80,31 @@ async function loadVisibleProject(user: CurrentUser, id: string) {
   const project = await loadProjectOr404(id);
   if (!canViewProject(ctx, project)) throw notFound("Project not found");
   return { ctx, project };
+}
+
+/** Work left on each project. `ready` = something was finished and no task or ticket is still open. */
+async function closureFor(projectIds: Types.ObjectId[]) {
+  const count = (statuses: string[]) => ({ $sum: { $cond: [{ $in: ["$status", statuses] }, 1, 0] } });
+  const match = { $match: { project: { $in: projectIds } } };
+  const [tasks, tickets] = await Promise.all([
+    Task.aggregate([match, { $group: { _id: "$project", open: count(OPEN_TASK_STATUSES), done: count(["COMPLETED"]) } }]),
+    // A draft ticket was never submitted, so it doesn't hold the project open.
+    Ticket.aggregate([match, { $group: { _id: "$project", open: count(TICKET_OPEN_STATUSES), done: count(["COMPLETED"]) } }]),
+  ]);
+  const of = (rows: any[], id: string) => rows.find((r) => String(r._id) === id) ?? { open: 0, done: 0 };
+  return new Map(projectIds.map((p) => {
+    const t = of(tasks, String(p)), k = of(tickets, String(p));
+    return [String(p), { openTasks: t.open as number, completedTasks: t.done as number, openTickets: k.open as number, completedTickets: k.done as number, ready: !t.open && !k.open && t.done + k.done > 0 }];
+  }));
+}
+
+/** Finished projects the viewer manages that are still waiting to be verified and closed. */
+export async function projectsReadyToClose(user: CurrentUser): Promise<{ id: string; code: string; name: string }[]> {
+  const ctx = await accessContext(user);
+  if (!ctx.managed.size) return [];
+  const rows = await Project.find({ _id: { $in: [...ctx.managed].map((x) => oid(x)) }, status: { $in: OPEN_PROJECT_STATUSES }, isArchived: { $ne: true } }).select("code name").lean();
+  const closure = await closureFor(rows.map((p) => p._id as Types.ObjectId));
+  return rows.filter((p) => closure.get(String(p._id))?.ready).map((p) => ({ id: String(p._id), code: p.code, name: p.name }));
 }
 
 async function loadManagedProject(user: CurrentUser, id: string, { allowArchived = false } = {}) {
@@ -293,7 +320,11 @@ export async function getProject(user: CurrentUser, id: string): Promise<Project
       ? []
       : taskCreationDepartments(ctx, project);
 
+  const closable = manage && !project.isArchived && OPEN_PROJECT_STATUSES.includes(project.status as ProjectStatus);
+  const closure = closable ? (await closureFor([project._id])).get(id)! : null;
+
   return {
+    closure,
     ...toProjectDTO(p, progress.get(id), members.filter((m) => m.isActive).length, !p?.clientRef || ["SUPER_ADMIN", "SALES_EXECUTIVE", "PROJECT_MANAGER"].includes(user.role)),
     notes: p?.notes ?? "",
     currency: (p as any)?.currency ?? "INR",
@@ -439,7 +470,8 @@ export async function createProject(user: CurrentUser, input: CreateInput): Prom
     departmentMessages: input.departmentMessages.filter((m) => m.message && input.departments.includes(m.department)).map((m) => ({ department: oid(m.department), message: m.message, by: oid(user.id), at: new Date() })),
     description: input.description,
     notes: input.notes,
-    status: input.status,
+    // Only a Project Manager or Admin chooses a status; anyone else granted project creation gets the default.
+    status: ["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role) ? input.status : "PLANNING",
     priority: input.priority,
     budget: input.budget,
     approvalMode: input.approvalMode,
@@ -542,6 +574,8 @@ export async function updateProject(user: CurrentUser, id: string, input: Update
   if (update.status === "COMPLETED") {
     const open = await Task.countDocuments({ project: project._id, status: { $in: OPEN_TASK_STATUSES } });
     if (open) throw conflict(`Cannot complete the project: ${open} task(s) are still open`);
+    const tickets = await Ticket.countDocuments({ project: project._id, status: { $in: TICKET_OPEN_STATUSES } });
+    if (tickets) throw conflict(`Cannot complete the project: ${tickets} ticket(s) are still open`);
   }
 
   // Department changes

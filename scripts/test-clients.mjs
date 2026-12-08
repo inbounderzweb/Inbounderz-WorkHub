@@ -287,7 +287,7 @@ async function main() {
       const soloName = u("Solo");
       const solo = expect(await api(actors.salesA, "/clients", "POST", body({ name: soloName, email: email("solo"), phone: "+91 90000 11111" })), 201);
       expect(await api(actors.salesA, `/clients/${solo.id}`, "PATCH", { status: "ARCHIVED" }), 403);
-      expect(await api(actors.salesA, `/clients/${solo.id}`, "PATCH", { status: "INACTIVE" }));
+      expect(await api(actors.salesA, `/clients/${solo.id}`, "PATCH", { status: "INACTIVE" }), 403);
       expect(await api(actors.admin, `/clients/${solo.id}`, "PATCH", { status: "ARCHIVED" }));
       assert.ok(!(await api(actors.salesA, `/clients?q=${soloName}`)).data.items.length, "hidden from the owner's list");
       assert.ok((await api(actors.admin, `/clients?status=ARCHIVED&q=${soloName}`)).data.items.length);
