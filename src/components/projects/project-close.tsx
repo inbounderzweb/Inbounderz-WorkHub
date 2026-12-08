@@ -51,7 +51,7 @@ export function ProjectClosePanel({ project, onClosed }: { project: ProjectDetai
         open={open}
         onOpenChange={setOpen}
         title={`Close ${project.name}?`}
-        description="Confirm you have checked the work. The project is marked Completed and no new tasks can be added. You can reopen it by changing its status in Edit."
+        description="Confirm you have checked the work. The project is marked Closed and no new tasks can be added. You can reopen it by changing its status in Edit."
         confirmLabel="Verified, close project"
         onConfirm={async () => {
           try {

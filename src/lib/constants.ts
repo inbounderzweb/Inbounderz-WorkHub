@@ -68,6 +68,8 @@ export const PROJECT_STATUSES = [
   "CANCELLED",
 ] as const;
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
+/** A finished project is shown as "Closed" (stored as COMPLETED; tasks and tickets keep "Completed"). */
+export const projectStatusLabel = (status: ProjectStatus): string => (status === "COMPLETED" ? "Closed" : humanize(status));
 /** Statuses that count as "in flight" for dashboards and deletion guards. */
 export const OPEN_PROJECT_STATUSES: ProjectStatus[] = ["PLANNING", "ACTIVE", "ON_HOLD"];
 /** Statuses owned by the handover workflow: only the handover actions may move a project out of them. */

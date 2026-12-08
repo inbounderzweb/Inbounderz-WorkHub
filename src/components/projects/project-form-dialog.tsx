@@ -20,7 +20,7 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { useDepartmentOptions, useEmployeeOptions } from "@/hooks/use-options";
 import { createProjectSchema, type CreateProjectInput } from "@/lib/validations/project";
-import { APPROVAL_MODE_LABELS, APPROVAL_MODES, PROJECT_STATUSES, serviceLabel, TASK_PRIORITIES, humanize } from "@/lib/constants";
+import { APPROVAL_MODE_LABELS, APPROVAL_MODES, PROJECT_STATUSES, serviceLabel, TASK_PRIORITIES, humanize, projectStatusLabel } from "@/lib/constants";
 import { statusEditError } from "@/lib/handover";
 import { api, fetcher, qs } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
@@ -338,7 +338,7 @@ function ProjectFormContents({
         <Controller control={control} name="status" render={({ field }) => (
           <Select value={field.value} onValueChange={field.onChange}>
             <SelectTrigger id="p-status" className="w-full"><SelectValue /></SelectTrigger>
-            <SelectContent>{PROJECT_STATUSES.filter((status) => project ? !statusEditError(project.status, status) : !["DRAFT", "HANDOVER_PENDING", "PM_ACCEPTED", "PM_REJECTED"].includes(status)).map((p) => <SelectItem key={p} value={p}>{humanize(p)}</SelectItem>)}</SelectContent>
+            <SelectContent>{PROJECT_STATUSES.filter((status) => project ? !statusEditError(project.status, status) : !["DRAFT", "HANDOVER_PENDING", "PM_ACCEPTED", "PM_REJECTED"].includes(status)).map((p) => <SelectItem key={p} value={p}>{projectStatusLabel(p)}</SelectItem>)}</SelectContent>
           </Select>
         )} />
       </FormRow> : null}
@@ -420,7 +420,7 @@ function ProjectFormContents({
         <div><dt className="text-xs text-muted-foreground">Client</dt><dd>{values.client || "—"}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Manager</dt><dd>{managerName}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Dates</dt><dd>{values.startDate || "—"} → {values.endDate || "—"}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Priority / status</dt><dd>{humanize(values.priority ?? "MEDIUM")} · {humanize(values.status ?? "PLANNING")}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Priority / status</dt><dd>{humanize(values.priority ?? "MEDIUM")} · {projectStatusLabel(values.status ?? "PLANNING")}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Task approval</dt><dd>{APPROVAL_MODE_LABELS[values.approvalMode ?? "DEPARTMENT"]}</dd></div>
       </dl>
       <div className="space-y-2">

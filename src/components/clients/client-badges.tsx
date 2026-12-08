@@ -35,7 +35,7 @@ const PROJECT_STAGE: Record<ProjectStatus, [string, string]> = {
   PLANNING: ["Project: planning", "border-violet-200 bg-violet-50 text-violet-700"],
   ACTIVE: ["Project: in progress", "border-emerald-200 bg-emerald-50 text-emerald-700"],
   ON_HOLD: ["Project: on hold", "border-orange-200 bg-orange-50 text-orange-700"],
-  COMPLETED: ["Project: completed", "border-emerald-200 bg-emerald-50 text-emerald-700"],
+  COMPLETED: ["Project: closed", "border-emerald-200 bg-emerald-50 text-emerald-700"],
   CANCELLED: ["Project: cancelled", "border-rose-200 bg-rose-50 text-rose-700"],
 };
 

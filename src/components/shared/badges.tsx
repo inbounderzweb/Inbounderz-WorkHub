@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { humanize, type RoleKey, type TaskPriority, type TaskStatus, type TicketStatus, type UserStatus, type ProjectStatus } from "@/lib/constants";
+import { humanize, projectStatusLabel, type RoleKey, type TaskPriority, type TaskStatus, type TicketStatus, type UserStatus, type ProjectStatus } from "@/lib/constants";
 
 const base = "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap";
 
@@ -87,7 +87,7 @@ const PROJECT_STATUS_STYLES: Record<ProjectStatus, string> = {
 };
 
 export function ProjectStatusBadge({ status }: { status: ProjectStatus }) {
-  return <span className={cn(base, PROJECT_STATUS_STYLES[status])}>{humanize(status)}</span>;
+  return <span className={cn(base, PROJECT_STATUS_STYLES[status])}>{projectStatusLabel(status)}</span>;
 }
 
 export function DepartmentChip({ name, color, className }: { name: string; color: string; className?: string }) {

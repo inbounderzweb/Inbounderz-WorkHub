@@ -83,7 +83,8 @@ export const projectListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(10),
   q: z.string().trim().max(100).optional().default(""),
-  status: z.union([z.literal(""), z.enum(PROJECT_STATUSES)]).optional().default(""),
+  /** "OPEN" = everything except closed projects. Empty = every status. */
+  status: z.union([z.literal(""), z.literal("OPEN"), z.enum(PROJECT_STATUSES)]).optional().default(""),
   priority: z.union([z.literal(""), z.enum(TASK_PRIORITIES)]).optional().default(""),
   department: z.string().optional().default(""),
   archived: z.enum(["", "include", "only"]).optional().default(""),

@@ -212,7 +212,8 @@ export async function listProjects(
     const rx = new RegExp(escapeRegex(query.q), "i");
     and.push({ $or: [{ name: rx }, { code: rx }, { client: rx }] });
   }
-  if (query.status) and.push({ status: query.status });
+  if (query.status === "OPEN") and.push({ status: { $ne: "COMPLETED" } });
+  else if (query.status) and.push({ status: query.status });
   if (query.priority) and.push({ priority: query.priority });
   if (/^[a-f\d]{24}$/i.test(query.department)) and.push({ departments: oid(query.department) });
   const filter = { $and: and };
