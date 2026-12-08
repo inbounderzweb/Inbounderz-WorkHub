@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { NotificationKind } from "@/components/notifications/notification-kind";
 import { useRouter } from "next/navigation";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import useSWR from "swr";
 import { formatDistanceToNow } from "date-fns";
-import { Bell, CheckCheck } from "lucide-react";
+import { Bell, CheckCheck, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,6 +15,36 @@ import { api, fetcher } from "@/lib/http";
 import { cn } from "@/lib/utils";
 import type { NotificationDTO, Paginated } from "@/types/dto";
 import { toast } from "sonner";
+import { claimChime, isSoundEnabled, playNotificationSound, setSoundEnabled, subscribeSoundPref, unlockNotificationSound } from "@/lib/notification-sound";
+
+/** Chime when a new unread notification arrives (not for ones already there when the page loaded). */
+function useNotificationChime(items: NotificationDTO[] | undefined, enabled: boolean) {
+  const newestSeen = useRef<string | null>(null);
+
+  // Browsers only allow audio after the user has interacted with the page.
+  useEffect(() => {
+    const unlock = () => unlockNotificationSound();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!items) return;
+    const newest = items[0]?.createdAt ?? "";
+    if (newestSeen.current === null) {
+      newestSeen.current = newest; // first load: baseline only, no sound
+      return;
+    }
+    const since = newestSeen.current;
+    if (newest > since) newestSeen.current = newest;
+    const fresh = items.find((n) => !n.isRead && n.createdAt > since);
+    if (fresh && enabled && claimChime(fresh.createdAt)) void playNotificationSound();
+  }, [items, enabled]);
+}
 
 type Resp = Paginated<NotificationDTO> & { unreadCount: number };
 export const NOTIFICATIONS_KEY = "/api/notifications?pageSize=8";
@@ -21,10 +52,18 @@ export const NOTIFICATIONS_KEY = "/api/notifications?pageSize=8";
 export function NotificationsMenu() {
   const router = useRouter();
   const { data, isLoading, mutate } = useSWR<Resp>(NOTIFICATIONS_KEY, fetcher, {
-    refreshInterval: 60_000,
+    refreshInterval: 30_000,
     revalidateOnFocus: true,
   });
   const unread = data?.unreadCount ?? 0;
+  const soundOn = useSyncExternalStore(subscribeSoundPref, isSoundEnabled, () => true);
+  useNotificationChime(data?.items, soundOn);
+
+  function toggleSound() {
+    const next = !soundOn;
+    setSoundEnabled(next);
+    if (next) void playNotificationSound(); // preview
+  }
 
   async function open(n: NotificationDTO) {
     if (!n.isRead) {
@@ -58,9 +97,22 @@ export function NotificationsMenu() {
       <PopoverContent align="end" className="w-[min(92vw,380px)] p-0">
         <div className="flex items-center justify-between border-b px-4 py-3">
           <p className="text-sm font-semibold">Notifications</p>
-          <Button variant="ghost" size="xs" onClick={markAll} disabled={!unread}>
-            <CheckCheck /> Mark all read
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={toggleSound}
+              aria-pressed={soundOn}
+              aria-label={soundOn ? "Turn notification sound off" : "Turn notification sound on"}
+              title={soundOn ? "Sound on" : "Sound off"}
+              className={soundOn ? "text-primary" : "text-muted-foreground"}
+            >
+              {soundOn ? <Volume2 /> : <VolumeX />}
+            </Button>
+            <Button variant="ghost" size="xs" onClick={markAll} disabled={!unread}>
+              <CheckCheck /> Mark all read
+            </Button>
+          </div>
         </div>
         <div className="max-h-[380px] overflow-y-auto scrollbar-thin">
           {isLoading ? (
