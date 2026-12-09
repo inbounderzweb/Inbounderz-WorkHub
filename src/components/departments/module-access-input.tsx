@@ -1,9 +1,10 @@
 "use client";
 
 import useSWR from "swr";
-import { Bell, Briefcase, Building2, BadgeCheck, CheckSquare, FolderKanban, Gauge, LayoutDashboard, ListChecks, Ticket, Users, type LucideIcon } from "lucide-react";
+import { Bell, Briefcase, Building2, BadgeCheck, CheckSquare, FileBarChart, FolderKanban, Gauge, LayoutDashboard, ListChecks, Orbit, Ticket, Users, type LucideIcon } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
+import { PYCHARD_ENABLED } from "@/lib/features";
 import { APP_MODULES, MODULE_KEYS, type ModuleKey } from "@/lib/modules";
 import { fetcher } from "@/lib/http";
 import { cn } from "@/lib/utils";
@@ -18,6 +19,8 @@ const ICONS: Record<ModuleKey, LucideIcon> = {
   employees: Users,
   departments: Building2,
   "job-roles": BadgeCheck,
+  pychard: Orbit,
+  reports: FileBarChart,
   workload: Gauge,
   notifications: Bell,
 };
@@ -60,7 +63,7 @@ export function ModuleAccessInput({ id, value, onChange, invalid }: { id?: strin
         Ticking a module only shows it to people whose <span className="font-medium text-foreground">role</span> already allows it. To give a role more access, change it in Settings → Roles.
       </p>
       <div className={cn("grid gap-2 sm:grid-cols-2", invalid && "rounded-lg ring-1 ring-destructive")} role="group" aria-label="Module access">
-        {APP_MODULES.map((m) => {
+        {APP_MODULES.filter((m) => PYCHARD_ENABLED || m.key !== "pychard").map((m) => {
           const Icon = ICONS[m.key];
           const checked = set.has(m.key);
           const inputId = `module-${m.key}`;

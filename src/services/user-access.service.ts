@@ -9,6 +9,7 @@ import { LOCKED_PERMISSIONS, PERMISSIONS, effectivePermissions, hasPermission, t
 import { loadPermissions } from "@/lib/permission-store";
 import { getRoleById, getRoleByKey } from "@/lib/roles";
 import { withTransaction } from "@/lib/transaction";
+import { PYCHARD_ENABLED } from "@/lib/features";
 import { normaliseModules, APP_MODULES } from "@/lib/modules";
 import type { RoleKey, UserStatus } from "@/lib/constants";
 import type { resetUserPermissionsSchema, setUserPermissionSchema, userAccessListSchema } from "@/lib/validations/access";
@@ -229,7 +230,7 @@ export async function getUserAccess(actor: CurrentUser, userId: string): Promise
     projects: (memberships as any[]).filter((m) => m.project).map((m) => m.project.name as string),
     heads: headed.map((d) => d.name),
     leads: led.map((d) => d.name),
-    modules: modules ? APP_MODULES.filter((m) => modules.includes(m.key)).map((m) => m.label) : null,
+    modules: modules ? APP_MODULES.filter((m) => modules.includes(m.key) && (PYCHARD_ENABLED || m.key !== "pychard")).map((m) => m.label) : null,
     permissions,
   };
 }

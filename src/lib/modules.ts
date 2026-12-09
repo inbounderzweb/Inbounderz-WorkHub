@@ -20,6 +20,8 @@ export const APP_MODULES = [
   { key: "employees", label: "Employees", description: "Employee directory and profiles", href: "/employees", permission: "employee:read" },
   { key: "departments", label: "Departments", description: "Department list and details", href: "/departments", permission: "department:read" },
   { key: "job-roles", label: "Job Roles", description: "Job roles offered per department", href: "/job-roles", permission: "department:update" },
+  { key: "pychard", label: "Pychard 3D", description: "Project intelligence and 3D workflow", href: "/pychard", permission: "pychard:view" },
+  { key: "reports", label: "Reports", description: "Hours, projects, people, estimates and costs", href: "/reports", permission: "report:project" },
   { key: "workload", label: "Workload", description: "Team capacity and utilisation", href: "/workload", permission: "workload:view" },
   { key: "notifications", label: "Notifications", description: "In-app notification inbox", href: "/notifications", permission: null },
 ] as const satisfies readonly { key: string; label: string; description: string; href: string; permission: Permission | null }[];

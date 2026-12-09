@@ -49,6 +49,7 @@ import {
 import { DEPT_REF_FIELDS, iso, toDepartmentRef, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { EMPTY_PROGRESS, progressFor } from "./progress.service";
 import { markSeen } from "./seen.service";
+import { resolveStages } from "./stage-core";
 import { HIDE_TIME_EDITS } from "./time-entry";
 import { oid, type Filter } from "./scope";
 import { listAttachments } from "./attachment.service";
@@ -327,6 +328,7 @@ export async function getProject(user: CurrentUser, id: string): Promise<Project
 
   return {
     closure,
+    stages: await resolveStages(project),
     ...toProjectDTO(p, progress.get(id), members.filter((m) => m.isActive).length, !p?.clientRef || ["SUPER_ADMIN", "SALES_EXECUTIVE", "PROJECT_MANAGER"].includes(user.role)),
     notes: p?.notes ?? "",
     currency: (p as any)?.currency ?? "INR",

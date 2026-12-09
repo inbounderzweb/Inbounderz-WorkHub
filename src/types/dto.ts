@@ -249,6 +249,8 @@ export type ProjectDetailDTO = ProjectDTO & {
   documents: AttachmentDTO[];
   timeline: { id: string; taskNumber: string; title: string; status: TaskStatus; startDate: string | null; dueDate: string | null; owner: string | null }[];
   can: { edit: boolean; manageTeam: boolean; archive: boolean; createTask: boolean; taskDepartments: string[] };
+  /** Workflow stages (Pychard 3D), resolved to the defaults when the project never configured them. */
+  stages: import("@/lib/stages").StageConfig[];
   /** Work left before closing. Null unless the viewer manages this project and it is still open. */
   closure: { openTasks: number; completedTasks: number; openTickets: number; completedTickets: number; ready: boolean } | null;
 };
@@ -283,6 +285,8 @@ export type TaskListItemDTO = {
   workApprovalStatus: import("@/lib/constants").WorkApprovalStatus;
   id: string;
   taskNumber: string;
+  /** Workflow stage key (Pychard 3D); null when unstaged. */
+  stage: string | null;
   title: string;
   status: TaskStatus;
   priority: TaskPriority;
@@ -355,6 +359,8 @@ export type TaskTimerDTO = {
 };
 
 export type TaskDetailDTO = TaskListItemDTO & {
+  /** Name of the task's stage in its project; null when unstaged or the stage is disabled. */
+  stageName: string | null;
   workApproval: {
     requestedBy: UserRef | null;
     requestedAt: string | null;

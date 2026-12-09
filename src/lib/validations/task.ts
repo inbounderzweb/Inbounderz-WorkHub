@@ -25,6 +25,8 @@ const taskFields = {
   dependencies: z.array(objectId).max(30),
   approvalRequired: z.boolean(),
   approvalMode: z.enum(APPROVAL_MODES),
+  /** Workflow stage key. Omit on create to take the department's suggestion; null = no stage. */
+  stage: z.string().trim().max(40).nullable(),
 };
 
 export const createTaskSchema = z
@@ -45,6 +47,7 @@ export const createTaskSchema = z
     checklist: z.array(z.string().trim().min(1).max(300)).max(50).optional().default([]),
     approvalRequired: z.boolean().default(true),
     approvalMode: z.enum(APPROVAL_MODES).optional(),
+    stage: taskFields.stage.optional(),
   })
   .omit({ actualHours: true })
   .refine((v) => !v.owner || !v.collaborators.includes(v.owner), {

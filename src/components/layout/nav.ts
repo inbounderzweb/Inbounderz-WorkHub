@@ -1,7 +1,12 @@
-import { BadgeCheck, Bell, Briefcase, Building2, CheckSquare, ClipboardCheck, FolderKanban, Gauge, LayoutDashboard, ListChecks, Settings, Ticket, UserCircle, Users, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Bell, Briefcase, FileBarChart, Building2, CheckSquare, ClipboardCheck, FolderKanban, Gauge, LayoutDashboard, ListChecks, Orbit, Settings, Ticket, UserCircle, Users, type LucideIcon } from "lucide-react";
+import { PYCHARD_ENABLED } from "@/lib/features";
 import type { Permission } from "@/lib/permissions";
 
-export type NavItem = { href: string; label: string; icon: LucideIcon; permission?: Permission };
+export type NavItem = { href: string; label: string; icon: LucideIcon; permission?: Permission; /** Shown with ANY of these. */ anyPermission?: Permission[] };
+
+/** Whether the signed-in person may see a nav item (role permissions only; department modules are checked separately). */
+export const navAllowed = (i: NavItem, has: (p: Permission) => boolean) =>
+  (!i.permission || has(i.permission)) && (!i.anyPermission || i.anyPermission.some(has));
 export type NavSection = { label: string; items: NavItem[] };
 
 export const NAV: NavSection[] = [
@@ -18,6 +23,8 @@ export const NAV: NavSection[] = [
       { href: "/clients", label: "Clients", icon: Briefcase, permission: "client:read" },
       { href: "/projects", label: "Projects", icon: FolderKanban, permission: "project:read" },
       { href: "/tasks", label: "All Tasks", icon: ListChecks, permission: "task:manage" },
+      // Hidden while the feature is switched off (lib/features.ts).
+      ...(PYCHARD_ENABLED ? [{ href: "/pychard", label: "Pychard 3D", icon: Orbit, permission: "pychard:view" } satisfies NavItem] : []),
     ],
   },
   {
@@ -27,6 +34,7 @@ export const NAV: NavSection[] = [
       { href: "/departments", label: "Departments", icon: Building2, permission: "department:read" },
       { href: "/job-roles", label: "Job Roles", icon: BadgeCheck, permission: "department:update" },
       { href: "/workload", label: "Workload", icon: Gauge, permission: "workload:view" },
+      { href: "/reports", label: "Reports", icon: FileBarChart, anyPermission: ["report:company", "report:project", "report:department"] },
     ],
   },
   {

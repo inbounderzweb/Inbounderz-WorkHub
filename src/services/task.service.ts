@@ -48,6 +48,7 @@ import { DEPT_REF_FIELDS, iso, isOverdue, toDepartmentRef, toUserRef, USER_REF_F
 import { refreshProjectProgress } from "./progress.service";
 import type { EditTimeEntryInput } from "@/lib/validations/time-entry";
 import { addTimeEntry, applyTimeEdit, findTimeEntry, toTimeLogDTO, HIDE_TIME_EDITS } from "./time-entry";
+import { stageForTask, stageName, stagesOfProject } from "./stage-core";
 import { markSeen } from "./seen.service";
 import { oid, type Filter } from "./scope";
 
@@ -295,6 +296,7 @@ function toListItem(t: any, ctx: AccessContext, extras: { subtasks: Map<string, 
     workApprovalStatus: (t.workApproval?.status ?? "NOT_REQUIRED") as WorkApprovalStatus,
     id: t._id.toString(),
     taskNumber: t.taskNumber,
+    stage: t.stage ?? null,
     title: t.title,
     status: t.status as TaskStatus,
     priority: t.priority as TaskPriority,
@@ -468,7 +470,9 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
   const workers = r.manage || r.owner || r.collaborator;
   const creationDepts = project && writable && hasPermission(user, "task:manage") ? taskCreationDepartments(ctx, project) : [];
 
+  const stageLabel = t.stage && t.project?._id ? stageName(await stagesOfProject(t.project._id), t.stage) : null;
   return {
+    stageName: stageLabel,
     ...base,
     workApproval: {
       requestedBy: toUserRef(t.workApproval?.requestedBy), requestedAt: iso(t.workApproval?.requestedAt),
@@ -609,6 +613,7 @@ export async function createTask(user: CurrentUser, input: CreateInput): Promise
   }
   await validateDependencies(project._id, uniq(input.dependencies));
   await validateMilestone(project._id, input.milestone);
+  const staged = await stageForTask(project._id, input.department, input.stage);
 
   const task = await Task.create({
     taskNumber: await generateTaskNumber(),
@@ -616,6 +621,8 @@ export async function createTask(user: CurrentUser, input: CreateInput): Promise
     description: input.description,
     project: project._id,
     department: oid(input.department),
+    stage: staged.stage,
+    stageSource: staged.stageSource,
     parentTask: parent?._id ?? null,
     milestone: input.milestone ? oid(input.milestone) : null,
     status: input.status,
@@ -690,8 +697,8 @@ export async function updateTask(user: CurrentUser, id: string, input: UpdateInp
   const touched = (Object.keys(input) as (keyof UpdateInput)[]).filter((k) => input[k] !== undefined);
   if (input.actualHours !== undefined) assertWorkApproved(task);
   if (!r.manage && !r.reassign) {
-    const disallowed = touched.filter((k) => k !== "actualHours");
-    if (disallowed.length || !r.owner) throw forbidden("You can only log hours on this task");
+    const disallowed = touched.filter((k) => k !== "actualHours" && k !== "stage");
+    if (disallowed.length || !r.owner) throw forbidden("You can only log hours and change the stage on this task");
   }
 
   const update: Record<string, unknown> = {};
@@ -722,6 +729,19 @@ export async function updateTask(user: CurrentUser, id: string, input: UpdateInp
   if (input.actualHours !== undefined && input.actualHours !== task.actualHours) {
     update.actualHours = input.actualHours;
     messages.push({ action: "HOURS_LOGGED", message: `Actual hours set to ${input.actualHours ?? 0}`, from: task.actualHours, to: input.actualHours });
+  }
+  if (input.stage !== undefined && (input.stage || null) !== (task.stage ?? null)) {
+    if (!task.project) throw unprocessable("Only project tasks have workflow stages", { stage: "Not a project task" });
+    const staged = await stageForTask(task.project, s(task.department), input.stage || null);
+    update.stage = staged.stage;
+    update.stageSource = staged.stageSource;
+    const stages = await stagesOfProject(task.project);
+    messages.push({
+      action: "UPDATED",
+      message: staged.stage ? `Moved to stage ${stageName(stages, staged.stage) ?? staged.stage}` : "Removed from its workflow stage",
+      from: stageName(stages, task.stage) ?? task.stage ?? null,
+      to: stageName(stages, staged.stage) ?? staged.stage,
+    });
   }
   if (input.milestone !== undefined) {
     await validateMilestone(task.project!, input.milestone);

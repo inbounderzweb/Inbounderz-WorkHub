@@ -29,3 +29,4 @@ export { RequirementDispatch } from "./RequirementDispatch";
 export { PMAssignment } from "./PMAssignment";
 export { ServiceTypeOption } from "./ServiceTypeOption";
 export { UserPermissionOverride } from "./UserPermissionOverride";
+export { CostRate } from "./CostRate";

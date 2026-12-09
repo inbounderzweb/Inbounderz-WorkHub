@@ -39,6 +39,20 @@ const ProjectSchema = new Schema(
     archivedAt: { type: Date, default: null },
     archivedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    /**
+     * Workflow stages (Pychard 3D). Empty = the default stage list (lib/stages.ts), so projects that never
+     * configured stages need no migration. Stages are never deleted, only disabled, so task references stay valid.
+     */
+    stages: {
+      type: [new Schema({
+        key: { type: String, required: true, trim: true, maxlength: 40 },
+        name: { type: String, required: true, trim: true, maxlength: 40 },
+        enabled: { type: Boolean, default: true },
+        terminal: { type: Boolean, default: false },
+        departments: [{ type: Schema.Types.ObjectId, ref: "Department" }],
+      }, { _id: false })],
+      default: [],
+    },
     /** Instructions the Project Manager wrote for one department when creating the project. Shown only to that department. */
     departmentMessages: {
       type: [new Schema({

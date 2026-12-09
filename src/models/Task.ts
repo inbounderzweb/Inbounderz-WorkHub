@@ -44,6 +44,10 @@ const TaskSchema = new Schema(
     parentTask: { type: Schema.Types.ObjectId, ref: "Task", default: null },
     milestone: { type: Schema.Types.ObjectId, ref: "Milestone", default: null },
     department: { type: Schema.Types.ObjectId, ref: "Department", default: null },
+    /** Workflow stage key (see lib/stages.ts and Project.stages). Null = unstaged; older tasks have none. */
+    stage: { type: String, trim: true, maxlength: 40, default: null },
+    /** How the stage was set: suggested from the department, chosen by a person, or filled in by the migration script. */
+    stageSource: { type: String, enum: ["SUGGESTED", "MANUAL", "MIGRATION", null], default: null },
 
     status: { type: String, enum: TASK_STATUSES, default: "TODO" },
     priority: { type: String, enum: TASK_PRIORITIES, default: "MEDIUM" },
@@ -116,6 +120,10 @@ TaskSchema.index({ taskNumber: 1 }, { unique: true });
 TaskSchema.index({ dependencies: 1 });
 TaskSchema.index({ "timer.by": 1, "timer.running": 1 });
 TaskSchema.index({ milestone: 1 });
+TaskSchema.index({ project: 1, stage: 1, status: 1 });
+// Live-update polling: "what changed in these projects since …".
+TaskSchema.index({ project: 1, updatedAt: -1 });
+TaskSchema.index({ updatedAt: -1 });
 
 export type TaskDoc = InferSchemaType<typeof TaskSchema> & { _id: Types.ObjectId };
 export const Task = defineModel("Task", TaskSchema);

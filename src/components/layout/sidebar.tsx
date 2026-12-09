@@ -13,7 +13,7 @@ import { hasPermission } from "@/lib/permissions";
 import { hasModule, homeHref, modulesForHref } from "@/lib/modules";
 import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
-import { NAV } from "./nav";
+import { NAV, navAllowed } from "./nav";
 
 export function SidebarNav({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
   const pathname = usePathname();
@@ -27,7 +27,7 @@ export function SidebarNav({ collapsed = false, onNavigate }: { collapsed?: bool
     <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4 scrollbar-thin" aria-label="Main">
       {NAV.map((section) => {
         const items = section.items.filter((i) => {
-          if (i.permission && !hasPermission(user, i.permission)) return false;
+          if (!navAllowed(i, (p) => hasPermission(user, p))) return false;
           // Department module access: hide screens the user's department hasn't been given.
           const modules = modulesForHref(i.href);
           return !modules || hasModule(user.modules, ...modules);

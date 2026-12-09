@@ -380,6 +380,7 @@ export function TaskDetail({ id }: { id: string }) {
         <div className="space-y-6">
           <Panel title="Details" bodyClassName="divide-y">
             <Row label={t.workApprovalStatus === "PENDING" || t.workApprovalStatus === "CHANGES_REQUESTED" ? "Proposed owner" : "Owner"}>{t.owner ? <Person name={t.owner.name} /> : "—"}</Row>
+            {t.project ? <Row label="Stage">{t.stageName ?? <span className="text-muted-foreground">No stage</span>}</Row> : null}
             <Row label="Department">
               {t.department ? <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ backgroundColor: t.department.color }} />{t.department.name}</span> : "—"}
             </Row>

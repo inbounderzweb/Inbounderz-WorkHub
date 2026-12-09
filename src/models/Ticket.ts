@@ -167,6 +167,8 @@ TicketSchema.index({ reviewStatus: 1, submittedAt: 1 });
 TicketSchema.index({ projectManager: 1, status: 1 });
 TicketSchema.index({ project: 1 });
 TicketSchema.index({ task: 1 });
+// Pychard live updates: "has any ticket changed since …".
+TicketSchema.index({ updatedAt: -1 });
 TicketSchema.index({ requestingDepartment: 1, status: 1 });
 TicketSchema.index({ status: 1, dueDate: 1 });
 
