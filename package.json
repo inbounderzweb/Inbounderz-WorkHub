@@ -17,6 +17,7 @@
     "seed": "tsx --conditions=react-server scripts/seed.ts",
     "seed:demo": "tsx --conditions=react-server scripts/seed-demo.ts",
     "seed:closed-project": "tsx scripts/seed-closed-project.ts",
+    "seed:teams": "tsx scripts/seed-teams.ts",
     "db:dev": "tsx scripts/dev-db.ts",
     "db:health": "tsx --conditions=react-server scripts/db-health.ts",
     "migrate:clients": "tsx --conditions=react-server scripts/migrate-clients.ts",

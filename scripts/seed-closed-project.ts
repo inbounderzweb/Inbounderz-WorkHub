@@ -8,7 +8,7 @@
  *   npm run seed:closed-project
  *
  * Idempotent: people are found by email (created only when missing), and the project is skipped if it
- * already exists. New accounts use the demo password Demo@12345. Refuses to run in production.
+ * already exists. New accounts use the password Aspirine@123. Refuses to run in production.
  */
 /* eslint-disable @typescript-eslint/no-explicit-any -- service inputs are built loosely, as in the test scripts */
 import "./_env";
@@ -25,7 +25,7 @@ marker.exports = {};
 marker.loaded = true;
 require.cache[require.resolve("server-only")] = marker;
 
-const PASSWORD = "Demo@12345";
+const PASSWORD = "Aspirine@123";
 const PROJECT_NAME = "Coastline Resorts Digital Launch";
 const PM_EMAIL_FALLBACK_NAME = "megha";
 
