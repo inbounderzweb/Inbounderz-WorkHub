@@ -17,6 +17,8 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { DataPagination } from "@/components/shared/data-pagination";
 import { DetailSkeleton } from "@/components/shared/skeletons";
 import { EmptyState, ErrorState } from "@/components/shared/states";
+import { PhoneInput, formatPhone } from "@/components/shared/phone-input";
+import { phoneError } from "@/lib/phone";
 import { FormRow } from "@/components/shared/form-row";
 import { ProjectStatusBadge } from "@/components/shared/badges";
 import { UserAvatar } from "@/components/shared/user-avatar";
@@ -65,7 +67,7 @@ function Contacts({ client }: { client: ClientDTO }) {
             <li key={c.id} className="flex items-start justify-between gap-3 px-4 py-3">
               <div className="min-w-0 text-sm">
                 <p className="font-medium">{c.name}{c.designation ? <span className="font-normal text-muted-foreground"> · {c.designation}</span> : null}</p>
-                <p className="text-muted-foreground">{[c.email, c.phone].filter(Boolean).join(" · ") || "No contact details"}</p>
+                <p className="text-muted-foreground">{[c.email, formatPhone(c.phone)].filter(Boolean).join(" · ") || "No contact details"}</p>
                 {c.notes ? <p className="mt-1 text-xs text-muted-foreground">{c.notes}</p> : null}
               </div>
               {canEdit ? (
@@ -110,6 +112,8 @@ function ContactDialog({ clientId, contact, open, onOpenChange, onSaved }: { cli
   async function save() {
     setBusy(true);
     try {
+      const phoneProblem = phoneError(v.phone);
+      if (phoneProblem) { setErrors({ phone: phoneProblem }); return; }
       await api(contact ? `/api/clients/${clientId}/contacts/${contact.id}` : `/api/clients/${clientId}/contacts`, { method: contact ? "PATCH" : "POST", body: v });
       toast.success(contact ? "Contact updated" : "Contact added");
       onSaved();
@@ -133,7 +137,7 @@ function ContactDialog({ clientId, contact, open, onOpenChange, onSaved }: { cli
           <FormRow label="Name" htmlFor="ct-name" required error={errors.name}><Input id="ct-name" value={v.name} onChange={set("name")} /></FormRow>
           <FormRow label="Designation" htmlFor="ct-des" error={errors.designation}><Input id="ct-des" value={v.designation} onChange={set("designation")} /></FormRow>
           <FormRow label="Email" htmlFor="ct-email" error={errors.email}><Input id="ct-email" type="email" value={v.email} onChange={set("email")} /></FormRow>
-          <FormRow label="Phone" htmlFor="ct-phone" error={errors.phone}><Input id="ct-phone" type="tel" value={v.phone} onChange={set("phone")} /></FormRow>
+          <FormRow label="Phone" htmlFor="ct-phone" error={errors.phone}><PhoneInput id="ct-phone" value={v.phone} invalid={!!errors.phone} onChange={(phone) => { setV((p) => ({ ...p, phone })); setErrors((x) => ({ ...x, phone: "" })); }} /></FormRow>
           <FormRow label="Notes" htmlFor="ct-notes" error={errors.notes}><Textarea id="ct-notes" rows={2} value={v.notes} onChange={set("notes")} /></FormRow>
         </div>
         <DialogFooter>
@@ -260,12 +264,12 @@ export function ClientDetail({ id }: { id: string }) {
               {c.contactPerson !== undefined ? <Field label="Contact person">{c.contactPerson}</Field> : null}
               {full ? <Field label="Contact designation">{c.contactDesignation}</Field> : null}
               {full ? <Field label="Contact email">{c.contactEmail}</Field> : null}
-              {full ? <Field label="Contact phone">{c.contactPhone}</Field> : null}
-              {full ? <Field label="Alternate business phone">{c.alternatePhone}</Field> : null}
+              {full ? <Field label="Contact phone">{formatPhone(c.contactPhone)}</Field> : null}
+              {full ? <Field label="Alternate business phone">{formatPhone(c.alternatePhone)}</Field> : null}
               {full ? <Field label="Email">{c.email}</Field> : null}
-              {full ? <Field label="Phone">{c.phone}</Field> : null}
+              {full ? <Field label="Phone">{formatPhone(c.phone)}</Field> : null}
               {full && (c.alternateContact?.name || c.alternateContact?.email || c.alternateContact?.phone) ? (
-                <Field label="Alternate contact">{[c.alternateContact.name, c.alternateContact.email, c.alternateContact.phone].filter(Boolean).join(" · ")}</Field>
+                <Field label="Alternate contact">{[c.alternateContact.name, c.alternateContact.email, formatPhone(c.alternateContact.phone)].filter(Boolean).join(" · ")}</Field>
               ) : null}
               <Field label="Website">{c.website ? <a href={c.website} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:underline">{c.website}</a> : null}</Field>
               {c.salesOwner !== undefined ? <Field label="Sales Executive">{c.salesOwner?.name ?? "Unassigned"}</Field> : null}

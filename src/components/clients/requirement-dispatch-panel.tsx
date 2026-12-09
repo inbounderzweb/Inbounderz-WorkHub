@@ -46,9 +46,10 @@ export function RequirementDispatchPanel({ clientId, requirements }: { clientId:
   const [items, setItems] = useState<Item[]>([blank()]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const rows = requirements.filter((r) => r.status !== "NOT_PROCEEDING");
-  if (!rows.length) return null;
   const sentTo = (id: string) => (data?.items ?? []).filter((i) => i.requirementId === id);
+  // While sending is switched off (lib/features.ts) this panel only shows what was already sent, if anything.
+  const rows = requirements.filter((r) => r.status !== "NOT_PROCEEDING" && (data?.canSend || sentTo(r.id).length));
+  if (!rows.length) return null;
 
   const patch = (n: number, p: Partial<Item>) => setItems((cur) => cur.map((it, i) => (i === n ? { ...it, ...p } : it)));
 
@@ -66,7 +67,7 @@ export function RequirementDispatchPanel({ clientId, requirements }: { clientId:
     finally { setBusy(false); }
   }
 
-  return <Panel title="Send services to departments" description="Pick the department, write the checklist and set the timeline. The department head gets it as a task, decides how to run it and can raise tickets from it.">
+  return <Panel title={data?.canSend ? "Send services to departments" : "Services sent to departments"} description={data?.canSend ? "Pick the department, write the checklist and set the timeline. The department head gets it as a task, decides how to run it and can raise tickets from it." : "Sent earlier as tasks. Each service's related departments now get its checklist automatically."}>
     {error ? <p role="alert" className="p-4 text-sm text-destructive">Could not load. <button type="button" className="underline" onClick={() => mutate()}>Retry</button></p> : <ul className="divide-y">
       {rows.map((r) => {
         const done = sentTo(r.id);
@@ -76,7 +77,7 @@ export function RequirementDispatchPanel({ clientId, requirements }: { clientId:
               <p className="font-medium">{serviceLabel(r.serviceType)}</p>
               <p className="text-xs text-muted-foreground">{r.summary}</p>
             </div>
-            {data?.canSend ? <Button size="sm" variant={done.length ? "outline" : "default"} onClick={() => { setErrors({}); setItems([blank()]); setTarget(r); }}><Send /> {done.length ? "Send to more departments" : "Send to departments"}</Button> : !done.length ? <span className="text-xs text-muted-foreground">Not sent yet</span> : null}
+            {data?.canSend ? <Button size="sm" variant={done.length ? "outline" : "default"} onClick={() => { setErrors({}); setItems([blank()]); setTarget(r); }}><Send /> {done.length ? "Send to more departments" : "Send to departments"}</Button> : null}
           </div>
           {done.length ? <ul className="space-y-1.5">{done.map((d) => <li key={d.department.id} className="rounded-lg border bg-muted/30 px-3 py-2 text-xs">
             <span className="flex items-center gap-1.5 font-medium"><span className="size-2 rounded-full" style={{ backgroundColor: d.department.color }} />{d.department.name}</span>

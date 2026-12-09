@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import { PhoneInput } from "@/components/shared/phone-input";
 import { FormRow } from "@/components/shared/form-row";
 import { EmployeePicker } from "@/components/shared/employee-picker";
 import { useCurrentUser } from "@/components/providers/user-provider";
@@ -250,20 +251,20 @@ function ClientFormContents({
             <Input id="c-email" type="email" autoComplete="off" aria-invalid={!!e.email} {...register("email")} />
           </FormRow>
           <FormRow label="Phone" htmlFor="c-phone" error={e.phone?.message}>
-            <Input id="c-phone" type="tel" autoComplete="off" placeholder="+91 98765 43210" aria-invalid={!!e.phone} {...register("phone")} />
+            <Controller control={control} name="phone" render={({ field }) => <PhoneInput id="c-phone" label="Phone" value={field.value} onChange={field.onChange} onBlur={field.onBlur} invalid={!!e.phone} />} />
           </FormRow>
           <FormRow label="Contact designation" htmlFor="c-designation" error={e.contactDesignation?.message}><Input id="c-designation" {...register("contactDesignation")} /></FormRow>
           <FormRow label="Contact email" htmlFor="c-person-email" error={e.contactEmail?.message}><Input id="c-person-email" type="email" {...register("contactEmail")} /></FormRow>
-          <FormRow label="Contact phone" htmlFor="c-person-phone" error={e.contactPhone?.message}><Input id="c-person-phone" type="tel" {...register("contactPhone")} /></FormRow>
-          <FormRow label="Alternate business phone" htmlFor="c-alt-phone" error={e.alternatePhone?.message}><Input id="c-alt-phone" type="tel" {...register("alternatePhone")} /></FormRow>
+          <FormRow label="Contact phone" htmlFor="c-person-phone" error={e.contactPhone?.message}><Controller control={control} name="contactPhone" render={({ field }) => <PhoneInput id="c-person-phone" label="Contact phone" value={field.value} onChange={field.onChange} onBlur={field.onBlur} invalid={!!e.contactPhone} />} /></FormRow>
+          <FormRow label="Alternate business phone" htmlFor="c-alt-phone" error={e.alternatePhone?.message}><Controller control={control} name="alternatePhone" render={({ field }) => <PhoneInput id="c-alt-phone" label="Alternate business phone" value={field.value} onChange={field.onChange} onBlur={field.onBlur} invalid={!!e.alternatePhone} />} /></FormRow>
           <FormRow label="Alternate contact name" htmlFor="c-alt-name" error={e.alternateContact?.name?.message}>
             <Input id="c-alt-name" {...register("alternateContact.name")} />
           </FormRow>
-          <FormRow label="Alternate contact email / phone" htmlFor="c-alt-email" error={e.alternateContact?.email?.message ?? e.alternateContact?.phone?.message}>
-            <div className="flex gap-2">
-              <Input id="c-alt-email" type="email" placeholder="Email" {...register("alternateContact.email")} />
-              <Input type="tel" placeholder="Phone" aria-label="Alternate phone" {...register("alternateContact.phone")} />
-            </div>
+          <FormRow label="Alternate contact email" htmlFor="c-alt-email" error={e.alternateContact?.email?.message}>
+            <Input id="c-alt-email" type="email" {...register("alternateContact.email")} />
+          </FormRow>
+          <FormRow label="Alternate contact phone" htmlFor="c-alt-contact-phone" error={e.alternateContact?.phone?.message}>
+            <Controller control={control} name="alternateContact.phone" render={({ field }) => <PhoneInput id="c-alt-contact-phone" label="Alternate contact phone" value={field.value} onChange={field.onChange} onBlur={field.onBlur} invalid={!!e.alternateContact?.phone} />} />
           </FormRow>
           <FormRow label="Website" htmlFor="c-web" error={e.website?.message} className="sm:col-span-2">
             <Input id="c-web" placeholder="example.com" {...register("website")} />

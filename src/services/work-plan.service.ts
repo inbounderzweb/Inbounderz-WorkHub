@@ -47,7 +47,7 @@ export async function departmentOwnership(projectId: any) {
   return rows.map((r) => {
     const person = r.head ?? fallback.find((u) => String(u._id) === String(r.department?.head)) ?? null;
     const ok = !!person && person.status === "ACTIVE";
-    return { rowId: String(r._id), headId: person ? String(person._id) : null, department: r.department?.name ?? "Department", head: person?.name ?? null, ok, reason: !person ? "Department Head not assigned" : ok ? "" : `${person.name} is inactive` };
+    return { rowId: String(r._id), departmentId: r.department?._id ? String(r.department._id) : null, headId: person ? String(person._id) : null, department: r.department?.name ?? "Department", head: person?.name ?? null, ok, reason: !person ? "Department Head not assigned" : ok ? "" : `${person.name} is inactive` };
   });
 }
 

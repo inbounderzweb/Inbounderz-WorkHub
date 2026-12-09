@@ -18,6 +18,7 @@ import { api, ApiClientError, fetcher } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import { createHandoverSchema } from "@/lib/validations/handover";
 import type { ClientDepartmentsDTO, ClientDTO, RequirementDTO } from "@/types/dto";
+import type { ServiceTypeDTO } from "@/types/service-type";
 import { emptyTeam, HandoverTeamFields } from "./handover-team-fields";
 
 const amount = (n: number | null) => n === null ? "" : String(n);
@@ -36,9 +37,21 @@ export function CreateHandoverDialog({ client, requirements, onClose }: { client
   const { data: departmentOptions, isLoading: deptLoading, error: deptError } = useDepartmentOptions();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  // Departments already set on the client are the starting point; the user can still change them here.
-  const depts = deptReq ?? Object.fromEntries((clientDepts?.items ?? []).map((i) => [i.department.id, i.requirements || `Work for ${client.name}`]));
+  const { data: serviceTypes } = useSWR<ServiceTypeDTO[]>("/api/service-types", fetcher);
   const chosen = services.filter((s) => selected.includes(s.requirementId));
+  // Departments that deliver the selected services (Settings → Service types), with what each must do.
+  const suggested: Record<string, string> = {};
+  for (const s of chosen) {
+    const req = requirements.find((r) => r.id === s.requirementId);
+    const type = serviceTypes?.find((t) => t.type === req?.serviceType);
+    for (const d of type?.departments ?? []) {
+      const line = `${type!.name}${s.confirmedScope ? `: ${s.confirmedScope}` : ""}`;
+      suggested[d.id] = suggested[d.id] ? `${suggested[d.id]}\n${line}` : line;
+    }
+  }
+  // Starting point: the client's departments plus those the selected services need. Once edited, the user's choice stands.
+  const depts = deptReq ?? { ...suggested, ...Object.fromEntries((clientDepts?.items ?? []).map((i) => [i.department.id, i.requirements || suggested[i.department.id] || `Work for ${client.name}`])) };
+  const missing = deptReq ? Object.keys(suggested).filter((id) => !(id in deptReq)) : [];
   const changeService = (id: string, patch: Partial<ReturnType<typeof serviceDraft>>) => setServices((rows) => rows.map((r) => r.requirementId === id ? { ...r, ...patch } : r));
 
   async function save(submit: boolean) {
@@ -103,12 +116,18 @@ export function CreateHandoverDialog({ client, requirements, onClose }: { client
             <p className="text-sm font-medium">Required departments</p>
             <p className="text-xs text-muted-foreground">Tell the Project Manager which departments are needed and what each must deliver. Departments are only informed. Tasks are created when the Project Manager assigns them.</p>
             {errors.departments ? <p role="alert" className="text-sm text-destructive">{errors.departments}</p> : null}
+            {missing.length ? (
+              <p className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300/60 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                The selected services are also delivered by {missing.map((id) => departmentOptions?.find((d) => d.id === id)?.name ?? "another department").join(", ")}.
+                <Button type="button" size="xs" variant="outline" onClick={() => setDeptReq({ ...depts, ...Object.fromEntries(missing.map((id) => [id, suggested[id]])) })}>Add {missing.length === 1 ? "it" : "them"}</Button>
+              </p>
+            ) : null}
             {deptError ? <p role="alert" className="text-sm text-destructive">Could not load departments.</p> : deptLoading ? <p className="text-sm text-muted-foreground">Loading departments…</p> : !departmentOptions?.length ? <p className="text-sm text-muted-foreground">No departments available.</p> : null}
             {departmentOptions?.filter((d) => d.status === "ACTIVE").map((d) => {
               const checked = d.id in depts;
               const index = Object.keys(depts).indexOf(d.id);
               return <section key={d.id} className="space-y-2 rounded-lg border p-3">
-                <label className="flex items-center gap-2 text-sm font-medium"><Checkbox checked={checked} onCheckedChange={(v) => setDeptReq((() => { const next = { ...depts }; if (v === true) next[d.id] = next[d.id] ?? ""; else delete next[d.id]; return next; })())} />{d.name}</label>
+                <label className="flex items-center gap-2 text-sm font-medium"><Checkbox checked={checked} onCheckedChange={(v) => setDeptReq((() => { const next = { ...depts }; if (v === true) next[d.id] = next[d.id] ?? suggested[d.id] ?? ""; else delete next[d.id]; return next; })())} />{d.name}{d.id in suggested ? <span className="text-xs font-normal text-muted-foreground">· delivers a selected service</span> : null}</label>
                 {checked ? <FormRow label={`What does ${d.name} need to do?`} htmlFor={`dr-${d.id}`} required error={errors[`departments.${index}.requirements`]}><Textarea id={`dr-${d.id}`} placeholder="e.g. 20 posters, 4 reels, brand colours attached" value={depts[d.id]} onChange={(e) => setDeptReq({ ...depts, [d.id]: e.target.value })} /></FormRow> : null}
               </section>;
             })}

@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { PhoneInput } from "@/components/shared/phone-input";
 import { FormRow } from "@/components/shared/form-row";
 import { PasswordInput } from "@/components/shared/password-input";
 import { EmployeePicker } from "@/components/shared/employee-picker";
@@ -143,7 +144,7 @@ export function EmployeeFormDialog({
             <Input id="email" type="email" autoComplete="off" aria-invalid={!!errors.email} {...register("email")} />
           </FormRow>
           <FormRow label="Phone" htmlFor="phone" error={errors.phone?.message}>
-            <Input id="phone" type="tel" placeholder="+91 98765 43210" aria-invalid={!!errors.phone} {...register("phone")} />
+            <Controller control={control} name="phone" render={({ field }) => <PhoneInput id="phone" value={field.value} onChange={field.onChange} onBlur={field.onBlur} invalid={!!errors.phone} />} />
           </FormRow>
           <FormRow label="Employee ID" htmlFor="employeeId" error={errors.employeeId?.message} description={isEdit ? undefined : "Leave blank to auto-generate (IBZ-0001…)"}>
             <Input id="employeeId" placeholder={isEdit ? undefined : "Auto-generated"} className="uppercase placeholder:normal-case" aria-invalid={!!errors.employeeId} {...register("employeeId")} />

@@ -11,6 +11,8 @@ import { createClientSchema } from "@/lib/validations/client";
 import { createHandoverSchema, departmentActionSchema } from "@/lib/validations/handover";
 
 async function main() {
+  // "Send services to departments" is switched off in the app (lib/features.ts); its own tests run with it on.
+  process.env.REQUIREMENT_DISPATCH_ENABLED = "true";
   const require = createRequire(import.meta.url);
   const markerPath = require.resolve("server-only");
   const marker = new Module(markerPath);

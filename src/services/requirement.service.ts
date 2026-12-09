@@ -14,7 +14,7 @@ import type { RequirementDTO } from "@/types/dto";
 import { iso, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { loadVisible, requireFull, touch } from "./client-core";
 import type { ClientRights } from "./client-access";
-import { assertServiceTypesOffered } from "./service-type.service";
+import { announceApprovedServices, assertServiceTypesOffered } from "./service-type.service";
 import { oid } from "./scope";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -156,17 +156,23 @@ async function assertUnlinked(requirementId: any, what: string, session?: Client
 /* Writes (callable inside a caller's transaction)                     */
 /* ------------------------------------------------------------------ */
 
-export type RequirementContext = { actor: CurrentUser; client: { _id: any; clientCode: string }; session: ClientSession | undefined };
+export type RequirementContext = {
+  actor: CurrentUser; client: { _id: any; clientCode: string }; session: ClientSession | undefined;
+  /** Filled while writing: requirements that became Approved. The caller announces them after the commit. */
+  approved?: { serviceType: string; summary?: string }[];
+};
+const markApproved = (c: RequirementContext, v: { serviceType: string; summary?: string }) => { (c.approved ??= []).push({ serviceType: v.serviceType, summary: v.summary }); };
 const hist = (c: RequirementContext, action: ClientHistoryAction, summary: string, changes?: Change | null) =>
   ({ client: c.client._id, actor: oid(c.actor.id), action, summary, changes: changes ?? null });
 
 /** Inserts new requirements and their history. Used by client creation and by the requirement APIs. */
 export async function insertRequirements(c: RequirementContext, items: NormalizedRequirement[]) {
-  await assertServiceTypesOffered(items.map((v) => v.serviceType), c.session);
+  await assertServiceTypesOffered(items.map((v) => v.serviceType));
   const created: any[] = [];
   for (const v of items) {
     const [doc] = await ClientServiceRequirement.create([{ ...docFrom(v), client: c.client._id, createdBy: oid(c.actor.id), updatedBy: null }], { session: c.session });
     created.push(doc);
+    if (v.status === "APPROVED") markApproved(c, v);
     await ClientHistory.create([hist(c, "REQUIREMENT_ADDED", `Added ${label(v)} requirement`, { requirement: { from: null, to: label(v) }, status: { from: null, to: v.status } })], { session: c.session });
   }
   return created;
@@ -180,6 +186,7 @@ async function applyUpdate(c: RequirementContext, existing: any, v: NormalizedRe
   await assertUnlinked(existing._id, "edited", c.session);
   const updated = await ClientServiceRequirement.updateOne({ _id: existing._id, isActive: true, updatedAt: existing.updatedAt }, { $set: { ...docFrom(v), updatedBy: oid(c.actor.id) } }, { session: c.session });
   if (!updated.matchedCount) throw conflict("This requirement changed. Reload before saving.");
+  if (statusChanged && v.status === "APPROVED") markApproved(c, v);
   await ClientHistory.create(
     [hist(c, statusChanged ? "REQUIREMENT_STATUS_CHANGED" : "REQUIREMENT_UPDATED",
       statusChanged ? `${label(v)}: ${existing.status} → ${v.status}` : `Updated ${label(v)} requirement`, changes)],
@@ -206,12 +213,15 @@ export async function addRequirement(user: CurrentUser, clientId: string, input:
   if (client.status === "ARCHIVED") throw unprocessable("Reactivate this client before changing requirements.");
   if (client.status === "ARCHIVED") throw unprocessable("This client is archived. Reactivate it to add requirements.");
   const [item] = parseAll([input], "requirement");
+  const ctx: RequirementContext = { actor: user, client, session: undefined };
   const doc = await withTransaction(async (session) => {
+    ctx.session = session; ctx.approved = [];
     await touch(client._id, user.id, session);
-    const [created] = await insertRequirements({ actor: user, client, session }, [item]);
+    const [created] = await insertRequirements(ctx, [item]);
     await touch(client._id, user.id, session);
     return created;
   });
+  await announceApprovedServices(user, client, ctx.approved ?? []);
   await recordAudit({ actorId: user.id, action: "client.requirement_add", entityType: "Client", entityId: client._id, summary: `${client.clientCode}: added ${label(item)} requirement` });
   return readOne(user, clientId, String(doc._id));
 }
@@ -238,12 +248,15 @@ export async function updateRequirement(user: CurrentUser, clientId: string, req
     config: input.config ? { ...(existing.config ?? {}), ...input.config } : existing.config,
   };
   const [item] = parseAll([merged], "requirement", new Map([[requirementId, existing]]));
+  const ctx: RequirementContext = { actor: user, client, session: undefined };
   const changes = await withTransaction(async (session) => {
+    ctx.session = session; ctx.approved = [];
     await touch(client._id, user.id, session);
-    const ch = await applyUpdate({ actor: user, client, session }, existing, item);
+    const ch = await applyUpdate(ctx, existing, item);
     if (ch) await touch(client._id, user.id, session);
     return ch;
   });
+  await announceApprovedServices(user, client, ctx.approved ?? []);
   if (changes) await recordAudit({ actorId: user.id, action: "client.requirement_update", entityType: "Client", entityId: client._id, summary: `${client.clientCode}: updated ${label(item)} requirement`, changes: maskedForAudit(changes) });
   return readOne(user, clientId, requirementId);
 }
@@ -273,11 +286,14 @@ export async function syncRequirements(user: CurrentUser, clientId: string, item
   const { client, rights } = await loadVisible(user, clientId);
   requireWrite(rights);
   if (client.status === "ARCHIVED") throw unprocessable("Reactivate this client before changing requirements.");
+  const ctx: RequirementContext = { actor: user, client, session: undefined };
   const audits = await withTransaction(async (session) => {
+    ctx.session = session; ctx.approved = [];
     await touch(client._id, user.id, session, expectedUpdatedAt);
-    return syncRequirementsInTransaction({ actor: user, client, session }, items);
+    return syncRequirementsInTransaction(ctx, items);
   });
   await auditRequirementSync(user, client, audits);
+  await announceApprovedServices(user, client, ctx.approved ?? []);
   return listRequirements(user, clientId);
 }
 

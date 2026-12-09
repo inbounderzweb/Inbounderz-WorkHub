@@ -20,6 +20,7 @@ import { generateProjectCode, syncManagerMembership } from "./project-core";
 import { departmentOwnership } from "./work-plan.service";
 import { announceRequestedDepartments, createDepartmentRequests, loadDepartments, validateRequestedDepartments } from "./project-department.service";
 import { oid } from "./scope";
+import { deliveryFor, servicesForDepartment } from "./service-type.service";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -445,8 +446,12 @@ async function accept(user: CurrentUser, project: any, current: any, client: any
   const link = `/projects/${project._id}`;
   const extraUsers = extras.map((e) => e.user);
   await notify({ recipients: [current.nominatedBy, client?.salesOwner, ...(await adminIds())], actorId: user.id, type: "PROJECT", link, entityType: "Project", entityId: project._id, title: "Request verified, client onboarded", message: `${user.name} verified ${project.name} (${project.code}). ${client?.name ?? "The client"} is now onboarded. Departments are reviewed and assigned next.` });
+  // Each head hears only about the services their department delivers (Settings → Service types), with the checklist.
+  const services: any[] = await ProjectService.find({ project: project._id }).select("serviceType confirmedScope").lean();
+  const delivery = await deliveryFor(services.map((x) => x.serviceType));
   for (const o of ownership) {
-    await notify({ recipients: [o.headId], actorId: user.id, type: "PROJECT", actionable: true, link, entityType: "Project", entityId: project._id, title: `New Project Assigned: ${project.name}`, message: `You are the ${o.department} Department Head for ${client?.name ?? "this client"} (${project.code}). Please review the requirements and create your department work plan.` });
+    const mine = o.departmentId ? servicesForDepartment(delivery, services, o.departmentId) : "";
+    await notify({ recipients: [o.headId], actorId: user.id, type: "PROJECT", actionable: true, link, entityType: "Project", entityId: project._id, title: `New Project Assigned: ${project.name}`, message: `You are the ${o.department} Department Head for ${client?.name ?? "this client"} (${project.code}).${mine ? ` Your services: ${mine}` : ""} Please review the requirements and create your department work plan.`.slice(0, 1000) });
   }
   await notify({ recipients: extraUsers, actorId: user.id, type: "PROJECT", link, entityType: "Project", entityId: project._id, title: "Added to a project", message: `${user.name} accepted ${project.name} (${project.code}). You are on its management team.` });
   return { status: t.project };

@@ -1,9 +1,8 @@
 import { z } from "zod";
 import { CLIENT_STATUSES, CURRENCIES, DEFAULT_CURRENCY } from "@/lib/constants";
 import { validateGstin } from "@/lib/gst";
-import { normalizePhone } from "@/lib/clients/normalize";
 import { requirementInputSchema } from "@/lib/clients/service-requirements";
-import { objectId, optionalObjectId, paginationSchema } from "./common";
+import { objectId, optionalObjectId, paginationSchema, phoneSchema } from "./common";
 
 const text = (max: number) => z.string().trim().max(max, `Use at most ${max} characters`).optional().default("");
 const email = z
@@ -14,14 +13,7 @@ const email = z
   .refine((v) => !v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), "Enter a valid email address")
   .optional()
   .default("");
-const phone = z
-  .string()
-  .trim()
-  .max(30)
-  .refine((v) => !v || /^\+?[\d\s().-]{6,30}$/.test(v), "Enter a valid phone number")
-  .refine((v) => !v || normalizePhone(v) !== "", "Phone number is too short")
-  .optional()
-  .default("");
+const phone = phoneSchema.optional().default("");
 /** Adds https:// when missing and only allows http(s). */
 const website = z
   .string()
@@ -112,10 +104,10 @@ export const updateClientSchema = z
     contactPerson: clientFields.contactPerson.optional(),
     contactDesignation: z.string().trim().max(120).optional(),
     contactEmail: z.string().trim().toLowerCase().max(254).refine((v) => !v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), "Enter a valid email address").optional(),
-    contactPhone: z.string().trim().max(30).refine((v) => !v || /^\+?[\d\s().-]{6,30}$/.test(v), "Enter a valid phone number").optional(),
-    alternatePhone: z.string().trim().max(30).refine((v) => !v || /^\+?[\d\s().-]{6,30}$/.test(v), "Enter a valid phone number").optional(),
+    contactPhone: phoneSchema.optional(),
+    alternatePhone: phoneSchema.optional(),
     email: z.string().trim().toLowerCase().max(254).refine((v) => !v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), "Enter a valid email address").optional(),
-    phone: z.string().trim().max(30).refine((v) => !v || /^\+?[\d\s().-]{6,30}$/.test(v), "Enter a valid phone number").optional(),
+    phone: phoneSchema.optional(),
     alternateContact: alternateContact.optional(),
     businessCategory: z.string().trim().max(80).optional(),
     website: clientFields.website.optional(),

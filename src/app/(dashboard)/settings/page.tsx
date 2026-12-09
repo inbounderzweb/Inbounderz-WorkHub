@@ -7,5 +7,5 @@ export const metadata: Metadata = { title: "Settings" };
 export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
   await requirePermission("settings:manage");
   const { tab } = await searchParams;
-  return <SettingsView initialTab={tab === "access" || tab === "audit" ? tab : "roles"} />;
+  return <SettingsView initialTab={tab === "access" || tab === "audit" || tab === "services" ? tab : "roles"} />;
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { REQUIREMENT_DISPATCH_ENABLED } from "@/lib/features";
 import type { ClientSession } from "mongoose";
 import { Types } from "mongoose";
 import type { CurrentUser } from "@/lib/auth/current-user";
@@ -25,7 +26,7 @@ export async function listDispatches(user: CurrentUser, clientId: string): Promi
   requireFull(rights, "this client's requirements");
   const rows: any[] = await RequirementDispatch.find({ client: client._id }).populate("department", "name color").populate("task", "taskNumber status").populate("assignees", USER_REF_FIELDS).lean();
   return {
-    canSend: mayDispatch(user) && client.status !== "ARCHIVED",
+    canSend: REQUIREMENT_DISPATCH_ENABLED && mayDispatch(user) && client.status !== "ARCHIVED",
     items: rows.map((r) => ({
       requirementId: String(r.requirement),
       work: r.work ?? "",
@@ -43,6 +44,7 @@ export async function listDispatches(user: CurrentUser, clientId: string): Promi
  * it, and can raise tickets from the task. All departments are checked first, then everything is created together.
  */
 export async function dispatchRequirement(user: CurrentUser, clientId: string, requirementId: string, input: DispatchRequirementInput) {
+  if (!REQUIREMENT_DISPATCH_ENABLED) throw forbidden("Sending services to departments is switched off. Departments get each service's checklist automatically.");
   if (!mayDispatch(user)) throw forbidden("Only a Project Manager can send a requirement to a department");
   const { client, rights } = await loadVisible(user, clientId);
   requireFull(rights, "this client's requirements");

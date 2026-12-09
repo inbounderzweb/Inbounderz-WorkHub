@@ -35,7 +35,8 @@ import type {
   updateClientSchema,
 } from "@/lib/validations/client";
 import { accessContext, projectVisibilityFilter } from "./access";
-import { auditRequirementSync, insertRequirements, prepareNewRequirements, syncRequirementsInTransaction } from "./requirement.service";
+import { auditRequirementSync, insertRequirements, prepareNewRequirements, syncRequirementsInTransaction, type RequirementContext } from "./requirement.service";
+import { announceApprovedServices } from "./service-type.service";
 import { loadVisible, POPULATE_PEOPLE, requireFull, touch } from "./client-core";
 import { clientRights, clientVisibilityFilter, roleViewLevel, type ClientRights } from "./client-access";
 import { iso, toUserRef, USER_REF_FIELDS } from "./mappers";
@@ -362,8 +363,10 @@ export async function createClient(user: CurrentUser, input: CreateInput): Promi
   };
 
   let created: any;
+  let approvedOnCreate: { serviceType: string; summary?: string }[] = [];
   try {
     created = await withTransaction(async (session) => {
+      approvedOnCreate = [];
       const [c] = await Client.create([doc], { session });
       const snapshot = diffClient({}, c.toObject());
       const rows: HistoryRow[] = [{ client: c._id, actor: oid(user.id), action: "CREATED", changes: snapshot, summary: `Client ${c.clientCode} created` }];
@@ -373,7 +376,11 @@ export async function createClient(user: CurrentUser, input: CreateInput): Promi
         rows.push({ client: c._id, actor: oid(user.id), action: "DUPLICATE_ACKNOWLEDGED", summary: `Created after reviewing similar clients ${hits.map((h) => h.doc.clientCode).join(", ")}` });
       }
       await ClientHistory.create(rows, { session, ordered: true });
-      if (requirements.length) await insertRequirements({ actor: user, client: c, session }, requirements);
+      if (requirements.length) {
+        const ctx: RequirementContext = { actor: user, client: c, session, approved: [] };
+        await insertRequirements(ctx, requirements);
+        approvedOnCreate = ctx.approved ?? [];
+      }
       if (hits.length) await queueReviews(c._id, hits, policy.overridden ? "CREATE_OVERRIDE" : "CREATE_WARNING", user.id, session);
       return c;
     });
@@ -399,6 +406,8 @@ export async function createClient(user: CurrentUser, input: CreateInput): Promi
   }
   if (user.role !== "SUPER_ADMIN") await notifyAdmins(user, "New client created", `${user.name} added ${created.name} (${created.clientCode}).`, created);
   else if (owner.toString() !== user.id) await notify({ recipients: [owner], actorId: user.id, type: "CLIENT", title: "You own a new client", message: `${created.name} (${created.clientCode}) was assigned to you.`, link: `/clients/${created._id}`, entityType: "Client", entityId: created._id });
+
+  await announceApprovedServices(user, created, approvedOnCreate);
 
   return getClient(user, created._id.toString());
 }
@@ -545,12 +554,15 @@ export async function updateClient(user: CurrentUser, id: string, input: UpdateI
     : `Changed ${Object.keys(changes).join(", ")}`;
 
   let requirementAudits: Awaited<ReturnType<typeof syncRequirementsInTransaction>> = [];
+  let approvedOnEdit: { serviceType: string; summary?: string }[] = [];
   try {
     await withTransaction(async (session) => {
       // Compare-and-set on updatedAt so two simultaneous edits cannot silently overwrite each other.
       const res = await Client.updateOne({ _id: client._id, updatedAt: client.updatedAt }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session });
       if (!res.matchedCount) throw new ApiError(409, "This client was changed by someone else. Reload and try again.");
-      requirementAudits = input.requirements === undefined ? [] : await syncRequirementsInTransaction({ actor: user, client, session }, input.requirements);
+      const ctx: RequirementContext = { actor: user, client, session, approved: [] };
+      requirementAudits = input.requirements === undefined ? [] : await syncRequirementsInTransaction(ctx, input.requirements);
+      approvedOnEdit = ctx.approved ?? [];
       const rows: HistoryRow[] = Object.keys(changes).length ? [{ client: client._id, actor: oid(user.id), action, changes, reason: input.reason, summary }] : [];
       if (policy.overridden) rows.push({ client: client._id, actor: oid(user.id), action: "DUPLICATE_OVERRIDE", reason: input.duplicateOverrideReason, summary: "Admin override of a duplicate block", changes: { duplicateOf: { from: null, to: hits.map((h) => h.doc.clientCode) } } });
       if (rows.length) await ClientHistory.create(rows, { session, ordered: true });
@@ -564,6 +576,8 @@ export async function updateClient(user: CurrentUser, id: string, input: UpdateI
   }
 
   await auditRequirementSync(user, client, requirementAudits);
+  // Only the departments that deliver each newly approved service are told, with its checklist.
+  await announceApprovedServices(user, client, approvedOnEdit);
   if (Object.keys(changes).length) await recordAudit({ actorId: user.id, action: `client.${action.toLowerCase()}`, entityType: "Client", entityId: client._id, summary: `${client.clientCode}: ${summary}`.slice(0, 480), changes: maskedForAudit(changes) });
   if (policy.overridden) await recordAudit({ actorId: user.id, action: "client.duplicate_override", entityType: "Client", entityId: client._id, summary: `Duplicate block overridden for ${client.clientCode}: ${input.duplicateOverrideReason.slice(0, 200)}` });
   if (pmChanged) {

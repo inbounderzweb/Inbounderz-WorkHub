@@ -1,9 +1,9 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
-import { ChevronDown, Clapperboard, Globe, Layers, Plus, Search, Share2, TrendingUp, Trash2, X, Zap, Lock, TriangleAlert } from "lucide-react";
+import { ChevronDown, Clapperboard, Globe, Layers, MoreVertical, Pencil, Plus, Search, Share2, TrendingUp, Trash2, X, Zap, Lock, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -11,15 +11,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { FormRow } from "@/components/shared/form-row";
 import { useCurrentUser } from "@/components/providers/user-provider";
-import { api, fetcher } from "@/lib/http";
-import { handleFormError } from "@/lib/form";
-import type { ServiceTypeDTO } from "@/services/service-type.service";
+import { api, ApiClientError, fetcher } from "@/lib/http";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { ServiceDialog } from "@/components/settings/service-types-panel";
+import type { ServiceTypeDTO } from "@/types/service-type";
 import {
   CURRENCIES,
   DEFAULT_CURRENCY,
   REQUIREMENT_STATUSES,
   REQUIREMENT_STATUS_LABELS,
-  MAX_SERVICE_NAME,
   SERVICE_TYPES,
   isCustomService,
   serviceLabel,
@@ -245,29 +246,6 @@ function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onR
   );
 }
 
-/** Super Admin only. Not a <form>: this editor also sits inside the client form. */
-function AddServiceType({ onAdded }: { onAdded: () => void }) {
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function create() {
-    if (name.trim().length < 2 || busy) return;
-    setBusy(true);
-    try {
-      await api("/api/service-types", { method: "POST", body: { name } });
-      setName("");
-      onAdded();
-      toast.success("Service type added");
-    } catch (err) { handleFormError(err); }
-    finally { setBusy(false); }
-  }
-  return (
-    <div className="flex max-w-md gap-2">
-      <Input aria-label="New service type name" placeholder="New service type, e.g. Email Marketing" maxLength={MAX_SERVICE_NAME} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); create(); } }} />
-      <Button type="button" variant="outline" disabled={busy || name.trim().length < 2} onClick={create}><Plus /> Add type</Button>
-    </div>
-  );
-}
-
 /**
  * The "Services the client needs" section: pick any number of services, each gets its own card with
  * its own fields and status. Removing a service keeps what was typed, so adding it back restores it.
@@ -290,16 +268,27 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
   const count = (t: ServiceType) => value.filter((d) => d.serviceType === t).length;
 
   const isAdmin = useCurrentUser().role === "SUPER_ADMIN";
-  const { data: added = [], mutate } = useSWR<ServiceTypeDTO[]>("/api/service-types", fetcher);
-  const types: ServiceType[] = [...SERVICE_TYPES, ...added.map((a) => a.type)];
-  async function removeType(type: ServiceTypeDTO) {
-    if (!window.confirm(`Delete the service type "${type.name}" for all clients? Saved requirements that use it are kept.`)) return;
+  // Services offered right now (the Super Admin manages them in Settings → Service types). A deleted service is no
+  // longer offered, but requirements that already use it stay as they are.
+  const { data: offered, error: offeredError } = useSWR<ServiceTypeDTO[]>("/api/service-types", fetcher);
+  const types: ServiceType[] = offered ? offered.map((o) => o.type) : offeredError ? [...SERVICE_TYPES] : [];
+  const info = (t: ServiceType) => offered?.find((o) => o.type === t);
+
+  // Super Admin: create and manage services right here (same rules as Settings → Service types).
+  const { mutate } = useSWRConfig();
+  const [managing, setManaging] = useState<ServiceTypeDTO | "new" | null>(null);
+  const [removing, setRemoving] = useState<ServiceTypeDTO | null>(null);
+  const refreshServices = () => Promise.all([mutate("/api/service-types"), mutate("/api/service-types?all=1")]);
+  async function removeService(s: ServiceTypeDTO) {
     try {
-      await api(`/api/service-types/${type.id}`, { method: "DELETE" });
-      await mutate();
-      toast.success("Service type deleted");
-    } catch (err) { handleFormError(err); }
+      await api(`/api/service-types/${s.id}`, { method: "DELETE" });
+      toast.success(`${s.name} is no longer offered. Restore it any time in Settings → Service types.`);
+      await refreshServices();
+    } catch (err) { toast.error(err instanceof ApiClientError ? err.message : "Couldn't delete the service"); }
+    finally { setRemoving(null); }
   }
+  // A service added on this client but not saved yet can't be saved once its type is deleted.
+  const unsavedOf = (t: ServiceType) => value.filter((d) => d.serviceType === t && !d.id).length;
 
   return (
     <div className="space-y-3">
@@ -307,23 +296,54 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
         {types.map((t) => {
           const Icon = ICONS[t] ?? Layers;
           const n = count(t);
-          const custom = isCustomService(t) ? added.find((a) => a.type === t) : undefined;
+          const svc = info(t);
+          const name = svc?.name ?? serviceLabel(t);
           return (
-            <div key={t} className="flex items-stretch gap-1">
-            <button type="button" disabled={disabled} onClick={() => add(t)} className={cn("flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border bg-card p-2.5 text-left text-sm transition-colors hover:bg-muted/60 disabled:opacity-50", n && "border-primary/40 bg-primary/5")}>
+            <div key={t} className="relative flex items-stretch">
+            <button type="button" disabled={disabled} onClick={() => add(t)} title={`Add ${name}`} className={cn("flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border bg-card p-2.5 text-left text-sm transition-colors hover:bg-muted/60 disabled:opacity-50", n && "border-primary/40 bg-primary/5", isAdmin && svc && "pr-9")}>
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted"><Icon className="size-4" /></span>
               <span className="min-w-0 flex-1 leading-tight">
-                <span className="block truncate font-medium">{serviceLabel(t).replace(isCustomService(t) ? "" : / \(.*\)/, "")}</span>
+                <span className="line-clamp-2 font-medium break-words">{name.replace(isCustomService(t) ? "" : / \(.*\)/, "")}</span>
                 <span className="text-xs text-muted-foreground">{n ? `${n} added · add another` : "Add"}</span>
+                {info(t)?.departments.length ? <span className="block truncate text-[11px] text-muted-foreground" title={`Delivered by ${info(t)!.departments.map((d) => d.name).join(", ")}`}>→ {info(t)!.departments.map((d) => d.name.split(/[ &]/)[0]).join(", ")}</span> : null}
               </span>
-              <Plus className="size-4 shrink-0 text-muted-foreground" />
+              {isAdmin && svc ? null : <Plus className="size-4 shrink-0 text-muted-foreground" />}
             </button>
-            {isAdmin && custom ? <Button type="button" size="icon" variant="ghost" className="self-center" aria-label={`Delete service type ${custom.name}`} onClick={() => removeType(custom)}><Trash2 /></Button> : null}
+            {isAdmin && svc ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" size="icon" variant="ghost" className="absolute top-1/2 right-1 size-7 -translate-y-1/2" aria-label={`Manage ${name}`}><MoreVertical className="size-4" /></Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64">
+                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{svc.departments.length ? `Delivered by ${svc.departments.map((d) => d.name).join(", ")}` : "No delivering department yet"}</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => setManaging(svc)}><Pencil /> Edit departments & checklist</DropdownMenuItem>
+                  <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(svc)}><Trash2 /> Delete service</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
             </div>
           );
         })}
+        {isAdmin && offered ? (
+          <button type="button" disabled={disabled} onClick={() => setManaging("new")} className="flex items-center gap-2.5 rounded-xl border border-dashed p-2.5 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:opacity-50">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted"><Plus className="size-4" /></span>
+            <span className="leading-tight"><span className="block font-medium">New service</span><span className="text-xs">Super Admin</span></span>
+          </button>
+        ) : null}
       </div>
-      {isAdmin ? <AddServiceType onAdded={() => mutate()} /> : null}
+      {managing ? <ServiceDialog service={managing === "new" ? null : managing} onClose={() => setManaging(null)} onSaved={() => { setManaging(null); void refreshServices(); }} /> : null}
+      <ConfirmDialog
+        open={!!removing}
+        onOpenChange={(o) => !o && setRemoving(null)}
+        title={`Delete ${removing?.name ?? "service"}?`}
+        description={<>It won&apos;t be offered for new requirements on any client. Requirements that already use it keep it, and you can restore it in Settings → Service types.{removing && unsavedOf(removing.type) ? <><br /><br /><strong>It&apos;s added on this form but not saved yet:</strong> remove it here before saving, or the save will be refused.</> : null}</>}
+        confirmLabel="Delete service"
+        destructive
+        onConfirm={() => { if (removing) void removeService(removing); }}
+      />
+      {!offered && !offeredError ? <p className="text-xs text-muted-foreground">Loading services…</p> : null}
+      {isAdmin ? <p className="text-xs text-muted-foreground">Use <MoreVertical className="inline size-3" /> on a service to change its departments and checklist or delete it, or add a <strong>New service</strong>. Deleted services can be restored in <a href="/settings?tab=services" className="text-primary underline-offset-2 hover:underline">Settings → Service types</a>.</p> : null}
       {value.length ? (
         <ul className="space-y-2">
           {value.map((d, i) => (

@@ -9,12 +9,13 @@ import { hasPermission } from "@/lib/permissions";
 import { departmentActionError, departmentTaskStatus, type DepartmentAction } from "@/lib/handover";
 import type { DepartmentActionInput } from "@/lib/validations/handover";
 import type { TaskStatus } from "@/lib/constants";
-import { ClientDepartment, Department, PMAssignment, Project, ProjectDepartment, ProjectMember, Task, TaskActivity, User } from "@/models";
+import { ClientDepartment, Department, PMAssignment, Project, ProjectDepartment, ProjectMember, ProjectService, Task, TaskActivity, User } from "@/models";
 import type { PendingVerificationDTO, ProjectDepartmentDTO } from "@/types/dto";
 import { accessContext, canViewProject } from "./access";
 import { iso, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { refreshProjectProgress } from "./progress.service";
 import { oid } from "./scope";
+import { deliveryFor, servicesForDepartment } from "./service-type.service";
 import { departmentOwnership, isWorkflowAction, performWorkflowAction, planDisplayStatus, projectRoles } from "./work-plan.service";
 import { generateTaskNumber } from "./task.service";
 
@@ -68,14 +69,17 @@ export async function createDepartmentRequests(user: CurrentUser, projectId: any
  */
 export async function announceRequestedDepartments(user: CurrentUser, project: any, clientName: string) {
   const rows: any[] = await ProjectDepartment.find({ project: project._id }).populate("department", "name head teamLeaders").lean();
+  const services: any[] = await ProjectService.find({ project: project._id }).select("serviceType confirmedScope").lean();
+  const delivery = await deliveryFor(services.map((x) => x.serviceType));
   for (const r of rows) {
     const d = r.department;
     if (!d) continue;
+    const mine = servicesForDepartment(delivery, services, String(d._id));
     await notify({
       recipients: [d.head, ...(d.teamLeaders ?? [])], actorId: user.id, type: "PROJECT", actionable: false,
       link: `/projects/${project._id}`, entityType: "Project", entityId: project._id,
       title: `New project may need ${d.name}`,
-      message: `${clientName} · ${project.name} (${project.code}). Requested: ${String(r.requirements).slice(0, 160)}. For your information: no task is created and nobody needs to start until the Project Manager assigns your department.`,
+      message: `${clientName} · ${project.name} (${project.code}). Requested: ${String(r.requirements).slice(0, 160)}.${mine ? ` Your services: ${mine}` : ""} For your information: no task is created and nobody needs to start until the Project Manager assigns your department.`.slice(0, 1000),
     });
   }
   await announceMissingHeads(user, project);

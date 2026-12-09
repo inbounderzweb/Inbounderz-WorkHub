@@ -52,7 +52,7 @@ async function main() {
       await updateClient(sales, client.id, updateClientSchema.parse({ contactDesignation: "Director", contactEmail: "asha@example.com", contactPhone: "+919876543210", alternatePhone: "+919876543211", requirements: [{ ...asInput(r), config: { ...r.config, posters: 18 } }] }));
       assert.equal((await requirements())[0].config.posters, 18);
       const saved = await getClient(sales, client.id);
-      assert.equal(saved.contactDesignation, "Director"); assert.equal(saved.contactEmail, "asha@example.com"); assert.equal(saved.alternatePhone, "+919876543211");
+      assert.equal(saved.contactDesignation, "Director"); assert.equal(saved.contactEmail, "asha@example.com"); assert.equal(saved.alternatePhone, "+91 9876543211", "stored as country code + number");
     });
     await check("invalid requirement aborts the client edit and every history write", async () => {
       const before = await Client.findById(client.id).lean();

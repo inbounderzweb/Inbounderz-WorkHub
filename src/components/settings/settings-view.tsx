@@ -3,7 +3,7 @@
 import { useState } from "react";
 import useSWR from "swr";
 import { format } from "date-fns";
-import { Check, History, Lock, Minus, Search, ShieldCheck, UserCog } from "lucide-react";
+import { Check, History, Layers, Lock, Minus, Search, ShieldCheck, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import { useDebounce } from "@/hooks/use-debounce";
 import { api, fetcher, qs } from "@/lib/http";
 import { cn } from "@/lib/utils";
 import { UserAccessPanel } from "@/components/access/user-access-panel";
+import { ServiceTypesPanel } from "./service-types-panel";
 import { LOCKED_PERMISSIONS, PERMISSIONS, type Permission } from "@/lib/permissions";
 import type { RoleKey } from "@/lib/constants";
 import type { ActivityDTO, Paginated } from "@/types/dto";
@@ -256,10 +257,10 @@ function AuditPanel() {
   );
 }
 
-export function SettingsView({ initialTab = "roles" }: { initialTab?: "roles" | "access" | "audit" }) {
+export function SettingsView({ initialTab = "roles" }: { initialTab?: "roles" | "access" | "services" | "audit" }) {
   return (
     <div className="space-y-5">
-      <PageHeader title="Settings" description="Roles, permissions and the system audit trail." />
+      <PageHeader title="Settings" description="Roles, permissions, the services you offer and the system audit trail." />
       <Tabs defaultValue={initialTab} className="gap-4">
         <TabsList>
           <TabsTrigger value="roles">
@@ -267,6 +268,9 @@ export function SettingsView({ initialTab = "roles" }: { initialTab?: "roles" | 
           </TabsTrigger>
           <TabsTrigger value="access">
             <UserCog /> User access
+          </TabsTrigger>
+          <TabsTrigger value="services">
+            <Layers /> Service types
           </TabsTrigger>
           <TabsTrigger value="audit">
             <History /> Audit log
@@ -277,6 +281,9 @@ export function SettingsView({ initialTab = "roles" }: { initialTab?: "roles" | 
         </TabsContent>
         <TabsContent value="access">
           <UserAccessPanel />
+        </TabsContent>
+        <TabsContent value="services">
+          <ServiceTypesPanel />
         </TabsContent>
         <TabsContent value="audit">
           <AuditPanel />
