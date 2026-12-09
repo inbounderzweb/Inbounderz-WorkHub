@@ -11,14 +11,14 @@ import { describeDeliverableChanges, mergeDeliverables, type DeliverableRecord }
 import { handoverTransition, requestStatusOf, teamConflicts } from "@/lib/handover";
 import { serviceShortLabel, type PmAssignmentStatus, type ProjectStatus } from "@/lib/constants";
 import type { CreateHandoverInput, HandoverActionInput } from "@/lib/validations/handover";
-import { Client, ClientHistory, ClientServiceRequirement, PMAssignment, Project, ProjectMember, ProjectService, User } from "@/models";
+import { Client, ClientHistory, ClientServiceRequirement, PMAssignment, Project, ProjectDepartment, ProjectMember, ProjectService, User } from "@/models";
 import type { HandoverDTO, PmOptionDTO, ProjectDepartmentDTO, ProjectServiceDTO } from "@/types/dto";
 import { accessContext, canViewProject } from "./access";
 import { clientRights } from "./client-access";
 import { iso, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { generateProjectCode, syncManagerMembership } from "./project-core";
 import { departmentOwnership } from "./work-plan.service";
-import { announceRequestedDepartments, createDepartmentRequests, loadDepartments, validateRequestedDepartments } from "./project-department.service";
+import { announceRequestedDepartments, createDepartmentRequests, loadDepartments, performDepartmentAction, validateRequestedDepartments } from "./project-department.service";
 import { oid } from "./scope";
 import { deliveryFor, servicesForDepartment } from "./service-type.service";
 
@@ -451,10 +451,50 @@ async function accept(user: CurrentUser, project: any, current: any, client: any
   const delivery = await deliveryFor(services.map((x) => x.serviceType));
   for (const o of ownership) {
     const mine = o.departmentId ? servicesForDepartment(delivery, services, o.departmentId) : "";
-    await notify({ recipients: [o.headId], actorId: user.id, type: "PROJECT", actionable: true, link, entityType: "Project", entityId: project._id, title: `New Project Assigned: ${project.name}`, message: `You are the ${o.department} Department Head for ${client?.name ?? "this client"} (${project.code}).${mine ? ` Your services: ${mine}` : ""} Please review the requirements and create your department work plan.`.slice(0, 1000) });
+    await notify({ recipients: [o.headId], actorId: user.id, type: "PROJECT", actionable: true, link, entityType: "Project", entityId: project._id, title: `New Project Assigned: ${project.name}`, message: `You are the ${o.department} Department Head for ${client?.name ?? "this client"} (${project.code}).${mine ? ` Your services: ${mine}` : ""} Your department's task is in My Tasks.`.slice(0, 1000) });
   }
   await notify({ recipients: extraUsers, actorId: user.id, type: "PROJECT", link, entityType: "Project", entityId: project._id, title: "Added to a project", message: `${user.name} accepted ${project.name} (${project.code}). You are on its management team.` });
+  await assignRequestedDepartments(user, project._id, ownership, delivery, services);
   return { status: t.project };
+}
+
+/**
+ * Accepting the handover hands each requested department's work straight to its Department Head as a task (in
+ * their My Tasks), with what Sales asked for and the checklists of the services that department delivers. Uses
+ * the same approve and assign actions as the Departments tab, so a row can never get two tasks. A department that
+ * can't be assigned automatically stays for the Project Manager to assign by hand, and they are told which.
+ */
+async function assignRequestedDepartments(user: CurrentUser, projectId: unknown, ownership: Awaited<ReturnType<typeof departmentOwnership>>, delivery: Awaited<ReturnType<typeof deliveryFor>>, services: any[]) {
+  const p: any = await Project.findById(projectId).select("name code startDate endDate").lean();
+  const rows: any[] = await ProjectDepartment.find({ project: p._id, "review.status": { $ne: "REJECTED" }, "assignment.status": "NOT_ASSIGNED", task: null }).populate("department", "name").lean();
+  const start = p.startDate ? new Date(p.startDate) : new Date();
+  let end = p.endDate ? new Date(p.endDate) : new Date(start.getTime() + 30 * 86_400_000);
+  if (end < start) end = start;
+  const ymd = (d: Date) => d.toISOString().slice(0, 10);
+  const failed: string[] = [];
+  for (const r of rows) {
+    const o = ownership.find((x) => x.rowId === String(r._id));
+    if (!o?.ok || !o.headId) { failed.push(r.department?.name ?? "A department"); continue; }
+    const mine = o.departmentId ? servicesForDepartment(delivery, services, o.departmentId) : "";
+    try {
+      if ((r.review?.status ?? "PENDING") !== "APPROVED") await performDepartmentAction(user, String(p._id), String(r._id), { action: "approve", note: "Approved with the handover" } as any);
+      await performDepartmentAction(user, String(p._id), String(r._id), {
+        action: "assign", assignees: [o.headId], startDate: ymd(start), deadline: ymd(end),
+        instructions: [`Requested by Sales: ${r.requirements}`, mine ? `Your services: ${mine}` : ""].filter(Boolean).join("\n\n").slice(0, 5000),
+        deliverables: [], quotation: { amount: null, currency: "INR", note: "" },
+      } as any);
+    } catch (err) {
+      console.error("[handover] could not assign", r.department?.name, err);
+      failed.push(r.department?.name ?? "A department");
+    }
+  }
+  if (failed.length) {
+    await notify({
+      recipients: [user.id], actorId: null, type: "PROJECT", actionable: true, link: `/projects/${p._id}`, entityType: "Project", entityId: p._id,
+      title: `Assign ${failed.length === 1 ? "a department" : `${failed.length} departments`} by hand`,
+      message: `${p.name} (${p.code}): ${failed.join(", ")} could not be given to the Department Head automatically. Open the Departments tab to assign ${failed.length === 1 ? "it" : "them"}.`,
+    });
+  }
 }
 
 const nullable = (v: unknown) => (v === "" || v === undefined ? null : (v as number | null));

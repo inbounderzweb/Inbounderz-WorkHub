@@ -100,7 +100,7 @@ function DepartmentAllocation({
         <div className="space-y-1 border-b p-3">
           <label htmlFor={`msg-${department.id}`} className="text-xs font-medium">Message for {department.name} <span className="font-normal text-muted-foreground">(optional)</span></label>
           <Textarea id={`msg-${department.id}`} rows={2} maxLength={1000} value={message ?? ""} onChange={(ev) => onMessage(ev.target.value)} placeholder="e.g. Start the marketing work on 21/11/2026" />
-          <p className="text-[11px] text-muted-foreground">Sent as a notification to this department's head and the people you tick below. Other departments don't see it.</p>
+          <p className="text-[11px] text-muted-foreground">Becomes the instructions on this department&apos;s tasks, and is sent to its head and the people you tick below. Other departments don&apos;t see it.</p>
         </div>
       ) : null}
       {isLoading ? (
@@ -431,7 +431,7 @@ function ProjectFormContents({
           </div>
         ))}
       </div>
-      <p className="text-xs text-muted-foreground">The project manager is added to the team automatically. You can allocate more people later from the Team tab.</p>
+      <p className="text-xs text-muted-foreground">The project manager is added to the team automatically. <strong className="font-medium text-foreground">Each allocated person gets their own task in My Tasks</strong> when you save; a department with nobody allocated sends its task to its Department Head. The department message becomes the task&apos;s instructions. People allocated later from the Team tab get theirs too.</p>
     </div>
   );
 

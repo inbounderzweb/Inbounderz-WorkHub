@@ -1,4 +1,5 @@
 import "server-only";
+import { createAllocationTasks } from "./project-tasks.service";
 import type { Types } from "mongoose";
 import type { z } from "zod";
 import type { CurrentUser } from "@/lib/auth/current-user";
@@ -231,11 +232,11 @@ export async function listProjects(
       departments: (p.departments as any[]).map(toDepartmentRef).filter(Boolean) as ProjectOptionDTO["departments"],
       approvalMode: (p.approvalMode ?? "DEPARTMENT") as ApprovalMode,
       taskDepartments:
-        p.isArchived || ["COMPLETED", "CANCELLED"].includes(p.status) || !hasPermission(user, "task:manage")
+        p.isArchived || ["COMPLETED", "CANCELLED"].includes(p.status) || !hasPermission(user, "task:create")
           ? []
           : taskCreationDepartments(ctx, { _id: p._id, departments: (p.departments as any[]).map((d) => d._id) }),
-      canRequestTasks: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user, "task:manage") && (p.departments as any[]).length > 0,
-      canAddDepartments: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user, "task:manage") && canManageProject(ctx, p._id),
+      canRequestTasks: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user, "task:create") && (p.departments as any[]).length > 0,
+      canAddDepartments: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user, "task:create") && canManageProject(ctx, p._id),
     }));
   }
 
@@ -319,7 +320,7 @@ export async function getProject(user: CurrentUser, id: string): Promise<Project
   const manage = canManageProject(ctx, project._id);
   const writable = manage && !project.isArchived;
   const taskDepartments =
-    project.isArchived || ["COMPLETED", "CANCELLED"].includes(project.status) || !hasPermission(user, "task:manage")
+    project.isArchived || ["COMPLETED", "CANCELLED"].includes(project.status) || !hasPermission(user, "task:create")
       ? []
       : taskCreationDepartments(ctx, project);
 
@@ -370,7 +371,7 @@ export async function getProject(user: CurrentUser, id: string): Promise<Project
       archive: manage,
       createTask:
         taskDepartments.length > 0 ||
-        (!project.isArchived && !["COMPLETED", "CANCELLED"].includes(project.status) && hasPermission(user, "task:manage") && project.departments.length > 0),
+        (!project.isArchived && !["COMPLETED", "CANCELLED"].includes(project.status) && hasPermission(user, "task:create") && project.departments.length > 0),
       taskDepartments,
     },
   };
@@ -543,8 +544,11 @@ export async function createProject(user: CurrentUser, input: CreateInput): Prom
     }
   }
 
+  // Everyone allocated gets their task right away (a department with nobody allocated: its head).
+  await createAllocationTasks(user, project._id);
+
   const fresh = await Project.findById(project._id).populate("manager", USER_REF_FIELDS).populate("departments", DEPT_REF_FIELDS).lean();
-  return toProjectDTO(fresh, EMPTY_PROGRESS, members.length + 1);
+  return toProjectDTO(fresh, (await progressFor([project._id])).get(String(project._id)) ?? EMPTY_PROGRESS, members.length + 1);
 }
 
 export async function updateProject(user: CurrentUser, id: string, input: UpdateInput): Promise<ProjectDTO> {
@@ -631,6 +635,7 @@ export async function updateProject(user: CurrentUser, id: string, input: Update
     changes,
   });
   await notifyDepartmentHeads(project, addedDepts, user.id, [project.manager?.toString() ?? ""]);
+  if (addedDepts.length) await createAllocationTasks(user, project._id, { departments: addedDepts });
   if (update.manager) {
     await notify({
       recipients: [update.manager as Types.ObjectId],
@@ -744,6 +749,8 @@ export async function updateProjectMembers(
       entityId: project._id,
     });
   }
+  // People newly allocated get their task straight away.
+  if (added) await createAllocationTasks(user, project._id, { users: input.add.map((m) => m.user) });
   return { added, removed, updated, openTasksOfRemoved };
 }
 

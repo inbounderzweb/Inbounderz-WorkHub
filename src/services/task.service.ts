@@ -468,7 +468,7 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
   const base = toListItem(t, ctx, extras);
   if (!writable) base.allowedStatuses = [];
   const workers = r.manage || r.owner || r.collaborator;
-  const creationDepts = project && writable && hasPermission(user, "task:manage") ? taskCreationDepartments(ctx, project) : [];
+  const creationDepts = project && writable && hasPermission(user, "task:create") ? taskCreationDepartments(ctx, project) : [];
 
   const stageLabel = t.stage && t.project?._id ? stageName(await stagesOfProject(t.project._id), t.stage) : null;
   return {
@@ -567,7 +567,8 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
 /* ------------------------------------------------------------------ */
 
 export async function createTask(user: CurrentUser, input: CreateInput): Promise<{ id: string; taskNumber: string; workApprovalStatus: WorkApprovalStatus }> {
-  if (!hasPermission(user, "task:manage")) throw forbidden();
+  // New tasks come from the Project Manager; everyone else works on the tasks they were given and raises tickets.
+  if (!hasPermission(user, "task:create")) throw forbidden("Only a Project Manager can create tasks. Raise a ticket if you need something.");
   const ctx = await accessContext(user);
 
   // 1. Project: visible, writable, not closed.

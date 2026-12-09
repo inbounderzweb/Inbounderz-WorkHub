@@ -65,6 +65,8 @@ async function main() {
     const act = (u: CurrentUser, dept: any, body: unknown) => performDepartmentAction(u, h.projectId, String((async () => 0)()) && dept, departmentActionSchema.parse(body));
     const rows = await ProjectDepartment.find({ project: h.projectId }).lean();
     const rowOf = (d: any) => String(rows.find((r) => String(r.department) === String(d._id))!._id);
+    /** Tasks from work plans, i.e. everything but the department tasks the heads get when the handover is accepted. */
+    const PLAN_TASKS = { title: { $not: /: Hitanshi launch$/ } };
 
     await check("submit tells the PM which departments have no head", async () => {
       assert.ok(await Notification.exists({ recipient: pm.id, title: "Department Head missing" }));
@@ -84,6 +86,11 @@ async function main() {
       await assert.rejects(performHandoverAction(pm, h.projectId, { action: "accept" }), /Video Production/);
       await act(pm, rowOf(video), { action: "assign_head", head: vera.id });
       await performHandoverAction(pm, h.projectId, { action: "accept" });
+      // Accepting hands each requested department straight to its head, as a task in their My Tasks.
+      const headTasks: any[] = await Task.find({ title: /: Hitanshi launch$/ }).lean();
+      assert.deepEqual(headTasks.map((t) => String(t.owner)).sort(), [sharon.id, vera.id].sort());
+      assert.ok(headTasks.every((t) => /Requested by Sales/.test(t.description)));
+      assert.ok(await Notification.exists({ recipient: sharon.id, title: "New task assigned to you", actionable: true }));
       assert.ok(await Notification.exists({ recipient: sharon.id, title: /New Project Assigned/, actionable: true }));
     });
     await check("a named Department Head can read the whole client, but not billing or prices", async () => {
@@ -109,7 +116,7 @@ async function main() {
       await assert.rejects(act(empA, rowOf(social), { action: "plan_save", plan }));
       await act(sharon, rowOf(social), { action: "plan_submit" });
       assert.ok(await Notification.exists({ recipient: pm.id, title: /submitted a Social Media work plan/ }));
-      assert.equal(await Task.countDocuments(), 0);
+      assert.equal(await Task.countDocuments(PLAN_TASKS), 0, "no work-plan task yet (only the heads' department tasks)");
       assert.equal((await navCounts(pm))["/projects"], 1);
       assert.equal((await navCounts(sharon))["/projects"] ?? 0, 0);
     });
@@ -129,14 +136,14 @@ async function main() {
       await assert.rejects(act(pm, rowOf(social), { action: "plan_distribute", assignments: [{ deliverableId: poster.id, assignee: vera.id, deadline: "2026-11-25" }] }), /not in/);
       await act(pm, rowOf(social), { action: "plan_distribute", assignments: [{ deliverableId: poster.id, assignee: empA.id, deadline: "2026-11-25" }, { deliverableId: videoD.id, assignee: empB.id, deadline: "2026-11-28", checklist: ["Edit", "Colour grade"] }] });
       await assert.rejects(act(pm, rowOf(social), { action: "plan_distribute", assignments: [{ deliverableId: poster.id, assignee: empB.id, deadline: "2026-11-25" }] }), /already assigned/);
-      assert.equal(await Task.countDocuments(), 2);
+      assert.equal(await Task.countDocuments(PLAN_TASKS), 2);
       assert.ok(await Notification.exists({ recipient: empA.id, title: "New task assigned to you", actionable: true }));
       detail = await getProject(pm, h.projectId);
       assert.equal(sm().workPlan!.status, "APPROVED");
       assert.equal(sm().workPlan!.deliverables.filter((d) => !d.task).length, 1, `${reel.type} stays pending`);
     });
     await check("employee submits, head rejects then verifies; plan completes only when every deliverable is verified", async () => {
-      const tasks = await Task.find().sort({ createdAt: 1 }).lean();
+      const tasks = await Task.find(PLAN_TASKS).sort({ createdAt: 1 }).lean();
       const [t1, t2] = tasks.map((t) => String(t._id));
       await changeTaskStatus(empA, t1, "IN_PROGRESS", "");
       await changeTaskStatus(empA, t1, "IN_REVIEW", "done");
