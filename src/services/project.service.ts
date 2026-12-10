@@ -1,14 +1,19 @@
 import "server-only";
+import { scopeToDepartments } from "./service-type.service";
+import { createAllocationTasks } from "./project-tasks.service";
 import type { Types } from "mongoose";
 import type { z } from "zod";
 import type { CurrentUser } from "@/lib/auth/current-user";
-import { ApiError, conflict, escapeRegex, forbidden, notFound, paginate, unprocessable } from "@/lib/api";
+import { conflict, escapeRegex, forbidden, notFound, paginate, unprocessable } from "@/lib/api";
 import { diffFields, recordAudit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
+import { statusEditError } from "@/lib/handover";
 import { hasPermission } from "@/lib/permissions";
 import { getRoleById } from "@/lib/roles";
 import {
+  OPEN_PROJECT_STATUSES,
   OPEN_TASK_STATUSES,
+  TICKET_OPEN_STATUSES,
   type ApprovalMode,
   type MilestoneStatus,
   type ProjectMemberRole,
@@ -25,7 +30,7 @@ import type {
   updateMilestoneSchema,
   updateProjectSchema,
 } from "@/lib/validations/project";
-import { AuditLog, Department, Milestone, nextSequence, Project, ProjectMember, Task, TaskActivity, User } from "@/models";
+import { AuditLog, Client, Department, Milestone, Project, ProjectMember, Task, TaskActivity, Ticket, User } from "@/models";
 import type {
   ActivityDTO,
   MilestoneDTO,
@@ -45,8 +50,13 @@ import {
 } from "./access";
 import { DEPT_REF_FIELDS, iso, toDepartmentRef, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { EMPTY_PROGRESS, progressFor } from "./progress.service";
+import { markSeen } from "./seen.service";
+import { resolveStages } from "./stage-core";
+import { HIDE_TIME_EDITS } from "./time-entry";
 import { oid, type Filter } from "./scope";
 import { listAttachments } from "./attachment.service";
+import { loadHandoverView } from "./handover.service";
+import { generateProjectCode, syncManagerMembership } from "./project-core";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -69,11 +79,36 @@ async function loadProjectOr404(id: string) {
 }
 
 async function loadVisibleProject(user: CurrentUser, id: string) {
-  if (!hasPermission(user.role, "project:read")) throw forbidden();
+  if (!hasPermission(user, "project:read")) throw forbidden();
   const ctx = await accessContext(user);
   const project = await loadProjectOr404(id);
   if (!canViewProject(ctx, project)) throw notFound("Project not found");
   return { ctx, project };
+}
+
+/** Work left on each project. `ready` = something was finished and no task or ticket is still open. */
+async function closureFor(projectIds: Types.ObjectId[]) {
+  const count = (statuses: string[]) => ({ $sum: { $cond: [{ $in: ["$status", statuses] }, 1, 0] } });
+  const match = { $match: { project: { $in: projectIds } } };
+  const [tasks, tickets] = await Promise.all([
+    Task.aggregate([match, { $group: { _id: "$project", open: count(OPEN_TASK_STATUSES), done: count(["COMPLETED"]) } }]),
+    // A draft ticket was never submitted, so it doesn't hold the project open.
+    Ticket.aggregate([match, { $group: { _id: "$project", open: count(TICKET_OPEN_STATUSES), done: count(["COMPLETED"]) } }]),
+  ]);
+  const of = (rows: any[], id: string) => rows.find((r) => String(r._id) === id) ?? { open: 0, done: 0 };
+  return new Map(projectIds.map((p) => {
+    const t = of(tasks, String(p)), k = of(tickets, String(p));
+    return [String(p), { openTasks: t.open as number, completedTasks: t.done as number, openTickets: k.open as number, completedTickets: k.done as number, ready: !t.open && !k.open && t.done + k.done > 0 }];
+  }));
+}
+
+/** Finished projects the viewer manages that are still waiting to be verified and closed. */
+export async function projectsReadyToClose(user: CurrentUser): Promise<{ id: string; code: string; name: string }[]> {
+  const ctx = await accessContext(user);
+  if (!ctx.managed.size) return [];
+  const rows = await Project.find({ _id: { $in: [...ctx.managed].map((x) => oid(x)) }, status: { $in: OPEN_PROJECT_STATUSES }, isArchived: { $ne: true } }).select("code name").lean();
+  const closure = await closureFor(rows.map((p) => p._id as Types.ObjectId));
+  return rows.filter((p) => closure.get(String(p._id))?.ready).map((p) => ({ id: String(p._id), code: p.code, name: p.name }));
 }
 
 async function loadManagedProject(user: CurrentUser, id: string, { allowArchived = false } = {}) {
@@ -81,14 +116,6 @@ async function loadManagedProject(user: CurrentUser, id: string, { allowArchived
   if (!canManageProject(ctx, project._id)) throw forbidden("Only the project's manager can do this");
   if (project.isArchived && !allowArchived) throw unprocessable("This project is archived. Unarchive it to make changes.");
   return { ctx, project };
-}
-
-async function generateProjectCode(): Promise<string> {
-  for (let i = 0; i < 20; i++) {
-    const code = `PRJ-${String(await nextSequence("projectCode")).padStart(4, "0")}`;
-    if (!(await Project.exists({ code }))) return code;
-  }
-  throw new ApiError(500, "Could not generate a project ID");
 }
 
 /**
@@ -128,10 +155,8 @@ async function validateAllocation(
 }
 
 async function resolveManager(user: CurrentUser, requested: string | null | undefined): Promise<Types.ObjectId> {
-  if (user.role === "PROJECT_MANAGER") {
-    if (requested && requested !== user.id) throw forbidden("Project Managers create projects they manage themselves");
-    return oid(user.id);
-  }
+  // A Project Manager manages what they create unless they pick another active Project Manager.
+  if (user.role === "PROJECT_MANAGER" && (!requested || requested === user.id)) return oid(user.id);
   if (!requested) throw unprocessable("Select a project manager", { manager: "Select a project manager" });
   const mgr = await User.findById(requested).select("name status role").lean();
   if (!mgr || mgr.status !== "ACTIVE") throw unprocessable("Manager not found or inactive", { manager: "Manager not found or inactive" });
@@ -142,24 +167,8 @@ async function resolveManager(user: CurrentUser, requested: string | null | unde
   return mgr._id;
 }
 
-/** Keeps exactly one active MANAGER membership in sync with Project.manager. */
-async function syncManagerMembership(projectId: Types.ObjectId, managerId: Types.ObjectId, actorId: string) {
-  await ProjectMember.updateMany(
-    { project: projectId, projectRole: "MANAGER", user: { $ne: managerId }, isActive: true },
-    { $set: { isActive: false, leftAt: new Date() } }
-  );
-  const mgr = await User.findById(managerId).select("department").lean();
-  await ProjectMember.updateOne(
-    { project: projectId, user: managerId },
-    {
-      $set: { projectRole: "MANAGER", isActive: true, leftAt: null, department: mgr?.department ?? null },
-      $setOnInsert: { joinedAt: new Date(), addedBy: oid(actorId) },
-    },
-    { upsert: true }
-  );
-}
 
-function toProjectDTO(p: any, progress = EMPTY_PROGRESS, memberCount = 0): ProjectDTO {
+function toProjectDTO(p: any, progress = EMPTY_PROGRESS, memberCount = 0, financial = true): ProjectDTO {
   return {
     id: p._id.toString(),
     code: p.code,
@@ -172,7 +181,7 @@ function toProjectDTO(p: any, progress = EMPTY_PROGRESS, memberCount = 0): Proje
     departments: (p.departments ?? []).map(toDepartmentRef).filter(Boolean),
     startDate: iso(p.startDate),
     endDate: iso(p.endDate),
-    budget: p.budget ?? null,
+    budget: financial ? p.budget ?? null : null,
     approvalMode: (p.approvalMode ?? "DEPARTMENT") as ApprovalMode,
     isArchived: !!p.isArchived,
     memberCount,
@@ -198,7 +207,7 @@ export async function listProjects(
   user: CurrentUser,
   query: ListQuery
 ): Promise<Paginated<ProjectDTO> | ProjectOptionDTO[]> {
-  if (!hasPermission(user.role, "project:read")) throw forbidden();
+  if (!hasPermission(user, "project:read")) throw forbidden();
   const ctx = await accessContext(user);
   const and: Filter[] = [projectVisibilityFilter(ctx)];
   if (query.archived === "only") and.push({ isArchived: true });
@@ -207,7 +216,8 @@ export async function listProjects(
     const rx = new RegExp(escapeRegex(query.q), "i");
     and.push({ $or: [{ name: rx }, { code: rx }, { client: rx }] });
   }
-  if (query.status) and.push({ status: query.status });
+  if (query.status === "OPEN") and.push({ status: { $ne: "COMPLETED" } });
+  else if (query.status) and.push({ status: query.status });
   if (query.priority) and.push({ priority: query.priority });
   if (/^[a-f\d]{24}$/i.test(query.department)) and.push({ departments: oid(query.department) });
   const filter = { $and: and };
@@ -223,9 +233,11 @@ export async function listProjects(
       departments: (p.departments as any[]).map(toDepartmentRef).filter(Boolean) as ProjectOptionDTO["departments"],
       approvalMode: (p.approvalMode ?? "DEPARTMENT") as ApprovalMode,
       taskDepartments:
-        p.isArchived || ["COMPLETED", "CANCELLED"].includes(p.status) || !hasPermission(user.role, "task:manage")
+        p.isArchived || ["COMPLETED", "CANCELLED"].includes(p.status) || !hasPermission(user, "task:create")
           ? []
           : taskCreationDepartments(ctx, { _id: p._id, departments: (p.departments as any[]).map((d) => d._id) }),
+      canRequestTasks: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user, "task:create") && (p.departments as any[]).length > 0,
+      canAddDepartments: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user, "task:create") && canManageProject(ctx, p._id),
     }));
   }
 
@@ -243,7 +255,7 @@ export async function listProjects(
   const ids = rows.map((r) => r._id);
   const [progress, counts] = await Promise.all([progressFor(ids), memberCounts(ids)]);
   return paginate(
-    rows.map((p) => toProjectDTO(p, progress.get(p._id.toString()), counts.get(p._id.toString()))),
+    rows.map((p) => toProjectDTO(p, progress.get(p._id.toString()), counts.get(p._id.toString()), !p.clientRef || ["SUPER_ADMIN", "SALES_EXECUTIVE", "PROJECT_MANAGER"].includes(user.role))),
     total,
     query.page,
     query.pageSize
@@ -270,9 +282,12 @@ function toMemberDTO(m: any, openTasks: Map<string, number>): ProjectMemberDTO {
 
 export async function getProject(user: CurrentUser, id: string): Promise<ProjectDetailDTO> {
   const { ctx, project } = await loadVisibleProject(user, id);
+  markSeen(user.id, "project", project._id);
   const p = await Project.findById(project._id)
     .populate("manager", USER_REF_FIELDS)
     .populate("departments", DEPT_REF_FIELDS)
+    .populate("departmentMessages.department", "name color")
+    .populate("departmentMessages.by", USER_REF_FIELDS)
     .lean();
 
   const [members, progress, milestones, milestoneCounts, openByOwner, timeline, documents] = await Promise.all([
@@ -300,18 +315,37 @@ export async function getProject(user: CurrentUser, id: string): Promise<Project
     listAttachments(user, "Project", project._id, canManageProject(ctx, project._id)),
   ]);
 
+  const view = await loadHandoverView(user, project);
   const openMap = new Map(openByOwner.filter((r) => r._id).map((r) => [r._id.toString(), r.n]));
   const mcount = new Map(milestoneCounts.map((m) => [m._id.toString(), m]));
   const manage = canManageProject(ctx, project._id);
   const writable = manage && !project.isArchived;
   const taskDepartments =
-    project.isArchived || ["COMPLETED", "CANCELLED"].includes(project.status) || !hasPermission(user.role, "task:manage")
+    project.isArchived || ["COMPLETED", "CANCELLED"].includes(project.status) || !hasPermission(user, "task:create")
       ? []
       : taskCreationDepartments(ctx, project);
 
+  const closable = manage && !project.isArchived && OPEN_PROJECT_STATUSES.includes(project.status as ProjectStatus);
+  const closure = closable ? (await closureFor([project._id])).get(id)! : null;
+
   return {
-    ...toProjectDTO(p, progress.get(id), members.filter((m) => m.isActive).length),
+    closure,
+    stages: await resolveStages(project),
+    ...toProjectDTO(p, progress.get(id), members.filter((m) => m.isActive).length, !p?.clientRef || ["SUPER_ADMIN", "SALES_EXECUTIVE", "PROJECT_MANAGER"].includes(user.role)),
     notes: p?.notes ?? "",
+    currency: (p as any)?.currency ?? "INR",
+    clientRef: view.clientRef,
+    handover: view.handover,
+    services: view.services,
+    departmentRequests: view.departmentRequests,
+    // Everyone sees only the messages written for their own department, except the Project Manager, Sales and Admin.
+    // Departments read only their own services in the description; whoever runs or sells the project reads all of it.
+    ...(manage || ["SUPER_ADMIN", "PROJECT_MANAGER", "SALES_EXECUTIVE"].includes(user.role)
+      ? {}
+      : { description: await scopeToDepartments((p as any)?.description ?? "", [...ctx.headed, ...ctx.led, ...(user.departmentId ? [user.departmentId] : [])]) }),
+    departmentMessages: ((p as any)?.departmentMessages ?? [])
+      .filter((m: any) => ["SUPER_ADMIN", "PROJECT_MANAGER", "SALES_EXECUTIVE"].includes(user.role) || String(m.department?._id) === user.departmentId || ctx.headed.has(String(m.department?._id)) || ctx.led.has(String(m.department?._id)))
+      .map((m: any) => ({ department: { id: String(m.department?._id), name: m.department?.name ?? "Department", color: m.department?.color ?? "#16a34a" }, message: m.message, by: toUserRef(m.by), at: iso(m.at) })),
     members: members.filter((m) => m.isActive).map((m) => toMemberDTO(m, openMap)),
     formerMembers: members.filter((m) => !m.isActive).map((m) => toMemberDTO(m, openMap)),
     milestones: milestones.map(
@@ -340,19 +374,21 @@ export async function getProject(user: CurrentUser, id: string): Promise<Project
       edit: writable,
       manageTeam: writable,
       archive: manage,
-      createTask: taskDepartments.length > 0,
+      createTask:
+        taskDepartments.length > 0 ||
+        (!project.isArchived && !["COMPLETED", "CANCELLED"].includes(project.status) && hasPermission(user, "task:create") && project.departments.length > 0),
       taskDepartments,
     },
   };
 }
 
 /** Active team members of a project, optionally limited to one department. */
-export async function getProjectTeam(user: CurrentUser, id: string, department?: string): Promise<TeamMemberOptionDTO[]> {
+export async function getProjectTeam(user: CurrentUser, id: string, department?: string, includeDepartmentStaff = false): Promise<TeamMemberOptionDTO[]> {
   const { project } = await loadVisibleProject(user, id);
   const filter: Filter = { project: project._id, isActive: true };
   if (department) filter.department = oid(department);
   const rows = await ProjectMember.find(filter).populate("user", "name email employeeId designation status department").lean();
-  return rows
+  const team = rows
     .filter((m: any) => m.user && m.user.status === "ACTIVE")
     .map((m: any) => ({
       id: m.user._id.toString(),
@@ -362,27 +398,90 @@ export async function getProjectTeam(user: CurrentUser, id: string, department?:
       designation: m.user.designation ?? "",
       departmentId: m.department ? m.department.toString() : null,
       projectRole: m.projectRole as ProjectMemberRole,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    }));
+
+  // Assignable staff: the department's own active employees and its head, even if not on the project yet.
+  if (department && includeDepartmentStaff && hasPermission(user, "task:manage")) {
+    const dept = await Department.findById(department).select("head").lean();
+    const staff = await User.find({
+      status: "ACTIVE",
+      $or: [{ department: oid(department) }, ...(dept?.head ? [{ _id: dept.head }] : [])],
+    })
+      .select("name email employeeId designation")
+      .limit(300)
+      .lean();
+    const have = new Set(team.map((t) => t.id));
+    for (const u of staff as any[]) {
+      if (have.has(u._id.toString())) continue;
+      team.push({
+        id: u._id.toString(),
+        name: u.name,
+        email: u.email,
+        employeeId: u.employeeId,
+        designation: u.designation ?? "",
+        departmentId: department,
+        projectRole: "MEMBER" as ProjectMemberRole,
+      });
+    }
+  }
+  return team.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /* ------------------------------------------------------------------ */
 /* Mutations                                                           */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A department added to a project is told through its Head, even when no employee was allocated yet,
+ * so the Head can decide who from the department works on it.
+ */
+async function notifyDepartmentHeads(project: { _id: any; name: string; code: string }, departmentIds: string[], actorId: string, skip: string[] = []) {
+  if (!departmentIds.length) return;
+  const departments = await Department.find({ _id: { $in: departmentIds.map(oid) } }).select("name head").lean();
+  const skipSet = new Set([actorId, ...skip]);
+  for (const d of departments) {
+    const head = d.head?.toString();
+    if (!head || skipSet.has(head)) continue;
+    await notify({
+      recipients: [head],
+      actorId,
+      type: "PROJECT",
+      title: "Your department was added to a project",
+      message: `${d.name} is now part of ${project.name} (${project.code}). Allocate or confirm who from your team will work on it.`,
+      link: `/projects/${project._id}`,
+      entityType: "Project",
+      entityId: project._id,
+    });
+  }
+}
+
 export async function createProject(user: CurrentUser, input: CreateInput): Promise<ProjectDTO> {
-  if (!hasPermission(user.role, "project:manage")) throw forbidden();
+  if (["DRAFT", "HANDOVER_PENDING", "PM_ACCEPTED", "PM_REJECTED"].includes(input.status)) {
+    throw unprocessable("Use the client handover workflow to create a project in this status", { status: "Set only by the handover workflow" });
+  }
+  if (!hasPermission(user, "project:manage")) throw forbidden();
   const managerId = await resolveManager(user, input.manager);
   const members = input.members.filter((m) => m.user !== managerId.toString());
   await validateAllocation(input.departments, members);
+  let clientRef: Types.ObjectId | null = null;
+  if (input.clientRef) {
+    const linked: any = await Client.findById(input.clientRef).select("name status").lean();
+    if (!linked) throw unprocessable("Choose a client", { client: "Client not found" });
+    if (linked.status !== "ACTIVE") throw unprocessable("Only an approved client can be linked to a new project", { client: "This client is not approved yet" });
+    clientRef = linked._id;
+    input.client = linked.name;
+  }
 
   const project = await Project.create({
     code: await generateProjectCode(),
     name: input.name,
     client: input.client,
+    clientRef,
+    departmentMessages: input.departmentMessages.filter((m) => m.message && input.departments.includes(m.department)).map((m) => ({ department: oid(m.department), message: m.message, by: oid(user.id), at: new Date() })),
     description: input.description,
     notes: input.notes,
-    status: input.status,
+    // Only a Project Manager or Admin chooses a status; anyone else granted project creation gets the default.
+    status: ["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role) ? input.status : "PLANNING",
     priority: input.priority,
     budget: input.budget,
     approvalMode: input.approvalMode,
@@ -423,6 +522,7 @@ export async function createProject(user: CurrentUser, input: CreateInput): Prom
     entityType: "Project",
     entityId: project._id,
   });
+  await notifyDepartmentHeads(project, [...new Set(input.departments)], user.id, [managerId.toString(), ...members.map((m) => m.user)]);
   await notify({
     recipients: members.map((m) => m.user),
     actorId: user.id,
@@ -434,13 +534,43 @@ export async function createProject(user: CurrentUser, input: CreateInput): Prom
     entityId: project._id,
   });
 
+  // Department-wise messages from the creator go only to that department's head and the people allocated from it.
+  const messages = input.departmentMessages.filter((m) => m.message && input.departments.includes(m.department));
+  if (messages.length) {
+    const depts: any[] = await Department.find({ _id: { $in: messages.map((m) => oid(m.department)) } }).select("name head").lean();
+    for (const m of messages) {
+      const d = depts.find((x) => String(x._id) === m.department);
+      if (!d) continue;
+      await notify({
+        recipients: [d.head, ...members.filter((x) => x.department === m.department).map((x) => x.user)],
+        actorId: user.id, type: "PROJECT", actionable: true, link: `/projects/${project._id}`, entityType: "Project", entityId: project._id,
+        title: `Message for ${d.name}: ${project.name}`, message: `${user.name}: ${m.message}`.slice(0, 1000),
+      });
+    }
+  }
+
+  // Everyone allocated gets their task right away (a department with nobody allocated: its head).
+  await createAllocationTasks(user, project._id);
+
   const fresh = await Project.findById(project._id).populate("manager", USER_REF_FIELDS).populate("departments", DEPT_REF_FIELDS).lean();
-  return toProjectDTO(fresh, EMPTY_PROGRESS, members.length + 1);
+  return toProjectDTO(fresh, (await progressFor([project._id])).get(String(project._id)) ?? EMPTY_PROGRESS, members.length + 1);
 }
 
 export async function updateProject(user: CurrentUser, id: string, input: UpdateInput): Promise<ProjectDTO> {
   const { project } = await loadManagedProject(user, id);
   const update: Record<string, unknown> = {};
+
+  // Ownership and the handover statuses belong to the handover workflow, never to a plain edit.
+  if (input.status !== undefined) {
+    const blocked = statusEditError(project.status as ProjectStatus, input.status);
+    if (blocked) throw unprocessable(blocked, { status: blocked });
+    if (input.status === "ACTIVE" && project.status !== "ACTIVE" && !(input.departments?.length ?? project.departments.length)) {
+      throw unprocessable("Assign at least one department before activating the project", { status: "Assign a department first" });
+    }
+  }
+  if (!project.manager && input.manager) {
+    throw unprocessable("The manager is set when the nominated Project Manager accepts the handover", { manager: "Not allowed before the handover is accepted" });
+  }
 
   for (const f of ["name", "client", "description", "notes", "priority", "status", "budget", "approvalMode"] as const) {
     if (input[f] !== undefined && input[f] !== (project as any)[f]) update[f] = input[f];
@@ -449,7 +579,7 @@ export async function updateProject(user: CurrentUser, id: string, input: Update
   if (input.endDate !== undefined) update.endDate = toEndOfDay(input.endDate);
 
   // Manager changes: Super Admin only.
-  if (input.manager !== undefined && input.manager && input.manager !== project.manager.toString()) {
+  if (input.manager !== undefined && input.manager && input.manager !== project.manager?.toString()) {
     if (user.role !== "SUPER_ADMIN") throw forbidden("Only a Super Admin can change the project manager");
     update.manager = await resolveManager(user, input.manager);
   }
@@ -457,15 +587,19 @@ export async function updateProject(user: CurrentUser, id: string, input: Update
   if (update.status === "COMPLETED") {
     const open = await Task.countDocuments({ project: project._id, status: { $in: OPEN_TASK_STATUSES } });
     if (open) throw conflict(`Cannot complete the project: ${open} task(s) are still open`);
+    const tickets = await Ticket.countDocuments({ project: project._id, status: { $in: TICKET_OPEN_STATUSES } });
+    if (tickets) throw conflict(`Cannot complete the project: ${tickets} ticket(s) are still open`);
   }
 
   // Department changes
   let removedDepts: string[] = [];
+  let addedDepts: string[] = [];
   if (input.departments) {
     const current = project.departments.map((d) => d.toString());
     const next = [...new Set(input.departments)];
     const added = next.filter((d) => !current.includes(d));
     removedDepts = current.filter((d) => !next.includes(d));
+    addedDepts = added;
     if (added.length) await validateAllocation(added, []);
     for (const d of removedDepts) {
       const open = await Task.countDocuments({ project: project._id, department: oid(d), status: { $in: OPEN_TASK_STATUSES } });
@@ -505,6 +639,8 @@ export async function updateProject(user: CurrentUser, id: string, input: Update
     summary: `Updated ${project.name}: ${Object.keys(changes).join(", ")}`,
     changes,
   });
+  await notifyDepartmentHeads(project, addedDepts, user.id, [project.manager?.toString() ?? ""]);
+  if (addedDepts.length) await createAllocationTasks(user, project._id, { departments: addedDepts });
   if (update.manager) {
     await notify({
       recipients: [update.manager as Types.ObjectId],
@@ -543,6 +679,7 @@ export async function updateProjectMembers(
 ): Promise<{ added: number; removed: number; updated: number; openTasksOfRemoved: number }> {
   const { project } = await loadManagedProject(user, id);
   const projectDepts = project.departments.map((d) => d.toString());
+  if (!project.manager) throw unprocessable("Team allocation opens once a Project Manager has accepted the handover");
   const managerId = project.manager.toString();
 
   if (input.add.some((m) => m.user === managerId) || input.remove.includes(managerId)) {
@@ -617,6 +754,8 @@ export async function updateProjectMembers(
       entityId: project._id,
     });
   }
+  // People newly allocated get their task straight away.
+  if (added) await createAllocationTasks(user, project._id, { users: input.add.map((m) => m.user) });
   return { added, removed, updated, openTasksOfRemoved };
 }
 
@@ -702,7 +841,7 @@ export async function getProjectActivity(
   const { project } = await loadVisibleProject(user, id);
   const take = page * pageSize;
   const auditFilter = { entityType: "Project", entityId: project._id };
-  const taskFilter = { project: project._id };
+  const taskFilter = { project: project._id, ...HIDE_TIME_EDITS };
   const [audits, tasks, auditTotal, taskTotal] = await Promise.all([
     AuditLog.find(auditFilter).sort({ createdAt: -1 }).limit(take).populate("actor", USER_REF_FIELDS).lean(),
     TaskActivity.find(taskFilter).sort({ createdAt: -1 }).limit(take).populate("actor", USER_REF_FIELDS).populate("task", "taskNumber title").lean(),

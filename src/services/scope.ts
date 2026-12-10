@@ -2,7 +2,7 @@ import "server-only";
 import { Types } from "mongoose";
 import type { CurrentUser } from "@/lib/auth/current-user";
 import { Department } from "@/models";
-
+import { hasPermission } from "@/lib/permissions";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Filter = Record<string, any>;
 
@@ -26,10 +26,9 @@ export async function ledDepartmentIds(userId: string): Promise<Types.ObjectId[]
  * `null` means "all departments".
  */
 export async function visibleDepartmentIds(user: CurrentUser): Promise<Types.ObjectId[] | null> {
+  // "See every department" is a permission (editable in Settings), so granting it to any role widens the list.
+  if (hasPermission(user, "department:read-all")) return null;
   switch (user.role) {
-    case "SUPER_ADMIN":
-    case "PROJECT_MANAGER":
-      return null;
     case "DEPARTMENT_HEAD": {
       const ids = await headedDepartmentIds(user.id);
       if (user.departmentId) ids.push(oid(user.departmentId));
@@ -45,31 +44,31 @@ export async function visibleDepartmentIds(user: CurrentUser): Promise<Types.Obj
   }
 }
 
-/** Departments the user may *manage* employees in (create/edit/activate). */
+/** Department scope for employee mutations, checked after the action's permission. */
 export async function managedDepartmentIds(user: CurrentUser): Promise<Types.ObjectId[] | null> {
-  if (user.role === "SUPER_ADMIN") return null;
+  if (user.role === "SUPER_ADMIN" || user.role === "PROJECT_MANAGER") return null;
   if (user.role === "DEPARTMENT_HEAD") return headedDepartmentIds(user.id);
   return [];
 }
 
-/** Mongo filter restricting which employees the user can see. */
+/**
+ * Mongo filter restricting which employees the user can see. Super Admins and Project Managers see the
+ * whole company. Anyone else with "View employee directory" sees their own department (plus any they
+ * head or lead), however many roles that permission is granted to.
+ */
 export async function employeeVisibilityFilter(user: CurrentUser): Promise<Filter> {
   const self = oid(user.id);
-  switch (user.role) {
-    case "SUPER_ADMIN":
-    case "PROJECT_MANAGER": // read-only company directory, needed to staff projects
-      return {};
-    case "DEPARTMENT_HEAD": {
-      const depts = await headedDepartmentIds(user.id);
-      return { $or: [{ department: { $in: depts } }, { reportingManager: self }, { _id: self }] };
-    }
-    case "TEAM_LEADER": {
-      const depts = await ledDepartmentIds(user.id);
-      return { $or: [{ department: { $in: depts } }, { reportingManager: self }, { _id: self }] };
-    }
-    default:
-      return { _id: self };
+  // Company directory, needed to staff projects.
+  if (user.role === "SUPER_ADMIN" || user.role === "PROJECT_MANAGER") return {};
+
+  const depts = hasPermission(user, "employee:read") && user.departmentId ? [oid(user.departmentId)] : [];
+  const or: Filter[] = [{ _id: self }];
+  if (user.role === "DEPARTMENT_HEAD" || user.role === "TEAM_LEADER") {
+    depts.push(...(await (user.role === "DEPARTMENT_HEAD" ? headedDepartmentIds : ledDepartmentIds)(user.id)));
+    or.push({ reportingManager: self });
   }
+  if (depts.length) or.push({ department: { $in: dedupe(depts) } });
+  return { $or: or };
 }
 
 export function dedupe(ids: Types.ObjectId[]): Types.ObjectId[] {

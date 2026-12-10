@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { useMemo, useRef, useState } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import useSWR from "swr";
 import { toast } from "sonner";
@@ -20,20 +20,29 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { useDepartmentOptions, useEmployeeOptions } from "@/hooks/use-options";
 import { createProjectSchema, type CreateProjectInput } from "@/lib/validations/project";
-import { APPROVAL_MODE_LABELS, APPROVAL_MODES, PROJECT_STATUSES, TASK_PRIORITIES, humanize } from "@/lib/constants";
+import { APPROVAL_MODE_LABELS, APPROVAL_MODES, PROJECT_STATUSES, serviceLabel, TASK_PRIORITIES, humanize, projectStatusLabel } from "@/lib/constants";
+import { statusEditError } from "@/lib/handover";
 import { api, fetcher, qs } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import { cn } from "@/lib/utils";
-import type { EmployeeOptionDTO, ProjectDetailDTO, ProjectDTO } from "@/types/dto";
+import type { ClientDepartmentsDTO, ClientDTO, EmployeeOptionDTO, Paginated, ProjectDetailDTO, ProjectDTO, RequirementDTO } from "@/types/dto";
 
 type Member = { user: string; department: string; projectRole: "LEAD" | "MEMBER" | "REVIEWER" | "OBSERVER" };
 
 const STEPS = ["Details", "Departments & team", "Review"] as const;
+type FilledField = "name" | "description" | "notes" | "budget" | "manager" | "departments";
 
-function defaults(p?: ProjectDTO & Partial<Pick<ProjectDetailDTO, "notes">>, managerId?: string): CreateProjectInput {
+function initialMembers(p?: ProjectDTO & Partial<Pick<ProjectDetailDTO, "members">>): Member[] {
+  return (p?.members ?? [])
+    .filter((m) => m.isActive && m.department && m.projectRole !== "MANAGER" && m.user.id !== p?.manager?.id)
+    .map((m) => ({ user: m.user.id, department: m.department!.id, projectRole: m.projectRole as Member["projectRole"] }));
+}
+
+function defaults(p?: ProjectDTO & Partial<Pick<ProjectDetailDTO, "notes" | "members">>, managerId?: string): CreateProjectInput {
   return {
     name: p?.name ?? "",
     client: p?.client ?? "",
+    clientRef: "",
     description: p?.description ?? "",
     notes: p?.notes ?? "",
     manager: p?.manager?.id ?? managerId ?? "",
@@ -44,7 +53,8 @@ function defaults(p?: ProjectDTO & Partial<Pick<ProjectDetailDTO, "notes">>, man
     budget: p?.budget ?? null,
     approvalMode: p?.approvalMode ?? "DEPARTMENT",
     departments: p?.departments.map((d) => d.id) ?? [],
-    members: [],
+    members: initialMembers(p),
+    departmentMessages: [],
   };
 }
 
@@ -56,7 +66,11 @@ function DepartmentAllocation({
   onRole,
   filter,
   excludeIds,
+  message,
+  onMessage,
 }: {
+  message?: string;
+  onMessage?: (text: string) => void;
   department: { id: string; name: string; color: string };
   members: Member[];
   onToggle: (e: EmployeeOptionDTO) => void;
@@ -82,6 +96,13 @@ function DepartmentAllocation({
         </span>
         <span className="text-xs text-muted-foreground">{selectedHere} selected</span>
       </header>
+      {onMessage ? (
+        <div className="space-y-1 border-b p-3">
+          <label htmlFor={`msg-${department.id}`} className="text-xs font-medium">Message for {department.name} <span className="font-normal text-muted-foreground">(optional)</span></label>
+          <Textarea id={`msg-${department.id}`} rows={2} maxLength={1000} value={message ?? ""} onChange={(ev) => onMessage(ev.target.value)} placeholder="e.g. Start the marketing work on 21/11/2026" />
+          <p className="text-[11px] text-muted-foreground">Becomes the instructions on this department&apos;s tasks, and is sent to its head and the people you tick below. Other departments don&apos;t see it.</p>
+        </div>
+      ) : null}
       {isLoading ? (
         <div className="flex items-center gap-2 p-3 text-sm text-muted-foreground">
           <Spinner /> Loading employees…
@@ -124,7 +145,7 @@ function DepartmentAllocation({
   );
 }
 
-export function ProjectFormDialog({
+function ProjectFormContents({
   open,
   onOpenChange,
   project,
@@ -144,24 +165,60 @@ export function ProjectFormDialog({
     resolver: zodResolver(createProjectSchema) as never,
     defaultValues: defaults(project, me.role === "PROJECT_MANAGER" ? me.id : ""),
   });
-  const { register, handleSubmit, control, formState, reset, setError, watch, setValue, trigger, getValues } = form;
+  const { register, handleSubmit, control, formState, setError, setValue, trigger, getValues } = form;
   const e = formState.errors;
 
-  useEffect(() => {
-    if (open) {
-      reset(defaults(project, me.role === "PROJECT_MANAGER" ? me.id : ""));
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset wizard state on open
-      setStep(0);
-      setFilter("");
-    }
-  }, [open, project, reset, me.role, me.id]);
-
   const { data: departments } = useDepartmentOptions(open);
-  const { data: pms } = useEmployeeOptions({ role: "PROJECT_MANAGER", status: "ACTIVE" }, open && me.role === "SUPER_ADMIN");
-  const selectedDepts = watch("departments") ?? [];
-  const members = (watch("members") ?? []) as Member[];
-  const managerId = watch("manager");
+  const { data: pms } = useEmployeeOptions({ role: "PROJECT_MANAGER", status: "ACTIVE" }, open && (me.role === "SUPER_ADMIN" || (me.role === "PROJECT_MANAGER" && !isEdit)));
+  const [selectedDepts = [], watchedMembers = [], managerId] = useWatch({ control, name: ["departments", "members", "manager"] });
+  const members = watchedMembers as Member[];
   const activeDepts = useMemo(() => (departments ?? []).filter((d) => d.status === "ACTIVE"), [departments]);
+
+  // Create only: approved (Active) clients. Picking one fills in the project from the client's own records.
+  const { data: clientList } = useSWR<Paginated<ClientDTO>>(open && !isEdit ? `/api/clients${qs({ pageSize: 100, sort: "name", status: "ACTIVE" })}` : null, fetcher, { revalidateOnFocus: false });
+  const clientOptions = clientList?.items ?? [];
+  const [clientLoading, setClientLoading] = useState(false);
+  const selectedClientRef = useWatch({ control, name: "clientRef" }) ?? "";
+
+  // What the last chosen client filled in, so switching clients replaces it without touching your own edits.
+  const filled = useRef<Partial<Record<FilledField, string>>>({});
+  const defaultManager = me.role === "PROJECT_MANAGER" ? me.id : "";
+
+  function autoFill(field: FilledField, value: string | number | string[] | null) {
+    const empty = { name: "", description: "", notes: "", budget: null, manager: defaultManager, departments: [] }[field];
+    const current = JSON.stringify(getValues(field) ?? empty);
+    if (current !== JSON.stringify(empty) && current !== filled.current[field]) return;
+    const next = value ?? empty;
+    setValue(field, next as never, { shouldValidate: formState.isSubmitted });
+    filled.current[field] = JSON.stringify(next);
+    if (field === "departments") setValue("members", (getValues("members") ?? []).filter((m) => (next as string[]).includes(m.department)));
+  }
+
+  async function pickClient(id: string) {
+    const c = clientOptions.find((x) => x.id === id);
+    setValue("clientRef", c ? id : "");
+    setValue("client", c?.name ?? "", { shouldValidate: formState.isSubmitted });
+    setClientLoading(true);
+    try {
+      const [reqs, depts] = c
+        ? await Promise.all([
+            api<RequirementDTO[]>(`/api/clients/${id}/requirements`).catch(() => [] as RequirementDTO[]),
+            api<ClientDepartmentsDTO>(`/api/clients/${id}/departments`).catch(() => null),
+          ])
+        : [[] as RequirementDTO[], null];
+      const live = reqs.filter((r) => r.status !== "NOT_PROCEEDING");
+      const total = live.reduce((sum, r) => sum + (r.proposedBudget ?? 0), 0);
+      // Super Admin only: for a Project Manager, switching this would silently hand the project to someone else.
+      const managerId = me.role === "SUPER_ADMIN" ? c?.projectManager?.id : undefined;
+      autoFill("name", c ? `${c.name} project` : null);
+      autoFill("manager", managerId && pms?.some((p) => p.id === managerId) ? managerId : null);
+      autoFill("description", live.map((r) => `${serviceLabel(r.serviceType)}: ${r.summary}`).join("\n").slice(0, 5000));
+      autoFill("budget", total > 0 ? total : null);
+      autoFill("notes", c?.notes ?? null);
+      autoFill("departments", (depts?.items ?? []).map((d) => d.department.id).filter((d) => activeDepts.some((a) => a.id === d)));
+      if (c) toast.success(`Details filled in from ${c.name}`, { description: "Check them and change anything you need." });
+    } finally { setClientLoading(false); }
+  }
 
   function toggleDept(id: string) {
     const next = selectedDepts.includes(id) ? selectedDepts.filter((d) => d !== id) : [...selectedDepts, id];
@@ -174,6 +231,10 @@ export function ProjectFormDialog({
       "members",
       exists ? members.filter((m) => m.user !== emp.id) : [...members, { user: emp.id, department: emp.departmentId!, projectRole: "MEMBER" }]
     );
+  }
+  const departmentMessages = (useWatch({ control, name: "departmentMessages" }) ?? []) as { department: string; message: string }[];
+  function setMessage(department: string, message: string) {
+    setValue("departmentMessages", [...departmentMessages.filter((m) => m.department !== department), { department, message }]);
   }
   function setRole(userId: string, role: Member["projectRole"]) {
     setValue("members", members.map((m) => (m.user === userId ? { ...m, projectRole: role } : m)));
@@ -197,10 +258,18 @@ export function ProjectFormDialog({
       const body = { ...values, manager: values.manager || null, startDate: values.startDate || null, endDate: values.endDate || null };
       let saved: ProjectDTO;
       if (isEdit) {
-        const { members: _m, departments: _d, ...rest } = body;
-        void _m;
-        void _d;
+        const { members: nextMembers, ...rest } = body;
         saved = await api<ProjectDTO>(`/api/projects/${project.id}`, { method: "PATCH", body: rest });
+        const before = initialMembers(project);
+        const after = (nextMembers ?? []) as Member[];
+        const keptDepts = new Set(values.departments);
+        const add = after.filter((m) => !before.some((b) => b.user === m.user));
+        // Members of removed departments are ended by the department change itself.
+        const remove = before.filter((b) => keptDepts.has(b.department) && !after.some((m) => m.user === b.user)).map((b) => b.user);
+        const update = after.filter((m) => before.some((b) => b.user === m.user && b.projectRole !== m.projectRole)).map((m) => ({ user: m.user, projectRole: m.projectRole }));
+        if (add.length || remove.length || update.length) {
+          await api(`/api/projects/${project.id}/members`, { method: "POST", body: { add, remove, update } });
+        }
         toast.success("Project updated");
       } else {
         saved = await api<ProjectDTO>("/api/projects", { method: "POST", body });
@@ -215,18 +284,26 @@ export function ProjectFormDialog({
   }
 
   const managerName =
-    me.role === "PROJECT_MANAGER" ? me.name : pms?.find((p) => p.id === managerId)?.name ?? project?.manager?.name ?? "—";
+    pms?.find((p) => p.id === managerId)?.name ?? (me.role === "PROJECT_MANAGER" && (!managerId || managerId === me.id) ? me.name : project?.manager?.name ?? "—");
 
   const details = (
     <div className="grid gap-4 sm:grid-cols-2">
-      <FormRow label="Project name" htmlFor="p-name" required error={e.name?.message} className="sm:col-span-2">
+      <FormRow label="Client" htmlFor="p-client" error={e.client?.message} description={isEdit ? undefined : clientLoading ? "Filling in details…" : clientList && !clientOptions.length ? "No approved clients yet. A client appears here once it is approved." : "Choose an approved client first to fill in the details below."} className="sm:col-span-2">
+        {isEdit ? <Input id="p-client" placeholder="Client or internal" {...register("client")} /> : (
+          <Select value={selectedClientRef || "__none"} onValueChange={(v) => void pickClient(v === "__none" ? "" : v)} disabled={clientLoading}>
+            <SelectTrigger id="p-client" className="w-full"><SelectValue placeholder={clientList ? "Select a client" : "Loading clients…"} /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none">No client / internal</SelectItem>
+              {clientOptions.map((c) => <SelectItem key={c.id} value={c.id}>{c.name} · {c.clientCode}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        )}
+      </FormRow>
+      <FormRow label="Project name" htmlFor="p-name" required error={e.name?.message}>
         <Input id="p-name" placeholder="e.g. Acme website redesign" aria-invalid={!!e.name} {...register("name")} />
       </FormRow>
-      <FormRow label="Client" htmlFor="p-client" error={e.client?.message}>
-        <Input id="p-client" placeholder="Client or internal" {...register("client")} />
-      </FormRow>
-      {me.role === "SUPER_ADMIN" ? (
-        <FormRow label="Project manager" htmlFor="p-manager" required error={e.manager?.message}>
+      {me.role === "SUPER_ADMIN" || (me.role === "PROJECT_MANAGER" && !isEdit) ? (
+        <FormRow label="Project manager" htmlFor="p-manager" required error={e.manager?.message} description={me.role === "PROJECT_MANAGER" ? "You by default. Choose another Project Manager to hand this project to them." : undefined}>
           <Controller
             control={control}
             name="manager"
@@ -257,14 +334,14 @@ export function ProjectFormDialog({
           </Select>
         )} />
       </FormRow>
-      <FormRow label="Status" htmlFor="p-status">
+      {me.role === "SUPER_ADMIN" || me.role === "PROJECT_MANAGER" ? <FormRow label="Status" htmlFor="p-status">
         <Controller control={control} name="status" render={({ field }) => (
           <Select value={field.value} onValueChange={field.onChange}>
             <SelectTrigger id="p-status" className="w-full"><SelectValue /></SelectTrigger>
-            <SelectContent>{PROJECT_STATUSES.map((p) => <SelectItem key={p} value={p}>{humanize(p)}</SelectItem>)}</SelectContent>
+            <SelectContent>{PROJECT_STATUSES.filter((status) => project ? !statusEditError(project.status, status) : !["DRAFT", "HANDOVER_PENDING", "PM_ACCEPTED", "PM_REJECTED"].includes(status)).map((p) => <SelectItem key={p} value={p}>{projectStatusLabel(p)}</SelectItem>)}</SelectContent>
           </Select>
         )} />
-      </FormRow>
+      </FormRow> : null}
       <FormRow label="Budget (optional)" htmlFor="p-budget" error={e.budget?.message}>
         <Input id="p-budget" type="number" min={0} step="0.01" placeholder="0.00" {...register("budget", { setValueAs: (v) => (v === "" || v === null ? null : Number(v)) })} />
       </FormRow>
@@ -326,7 +403,7 @@ export function ProjectFormDialog({
         ) : (
           <div className="space-y-3">
             {activeDepts.filter((d) => selectedDepts.includes(d.id)).map((d) => (
-              <DepartmentAllocation key={d.id} department={d} members={members} onToggle={toggleMember} onRole={setRole} filter={filter} excludeIds={managerId ? [managerId] : []} />
+              <DepartmentAllocation key={d.id} department={d} members={members} onToggle={toggleMember} onRole={setRole} filter={filter} excludeIds={managerId ? [managerId] : []} message={departmentMessages.find((m) => m.department === d.id)?.message} onMessage={isEdit ? undefined : (t) => setMessage(d.id, t)} />
             ))}
           </div>
         )}
@@ -335,7 +412,7 @@ export function ProjectFormDialog({
     </div>
   );
 
-  const values = watch();
+  const values = useWatch({ control });
   const review = (
     <div className="space-y-4 text-sm">
       <dl className="grid gap-x-6 gap-y-3 rounded-lg border p-4 sm:grid-cols-2">
@@ -343,7 +420,7 @@ export function ProjectFormDialog({
         <div><dt className="text-xs text-muted-foreground">Client</dt><dd>{values.client || "—"}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Manager</dt><dd>{managerName}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Dates</dt><dd>{values.startDate || "—"} → {values.endDate || "—"}</dd></div>
-        <div><dt className="text-xs text-muted-foreground">Priority / status</dt><dd>{humanize(values.priority ?? "MEDIUM")} · {humanize(values.status ?? "PLANNING")}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Priority / status</dt><dd>{humanize(values.priority ?? "MEDIUM")} · {projectStatusLabel(values.status ?? "PLANNING")}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Task approval</dt><dd>{APPROVAL_MODE_LABELS[values.approvalMode ?? "DEPARTMENT"]}</dd></div>
       </dl>
       <div className="space-y-2">
@@ -354,7 +431,7 @@ export function ProjectFormDialog({
           </div>
         ))}
       </div>
-      <p className="text-xs text-muted-foreground">The project manager is added to the team automatically. You can allocate more people later from the Team tab.</p>
+      <p className="text-xs text-muted-foreground">The project manager is added to the team automatically. <strong className="font-medium text-foreground">Each allocated person gets their own task in My Tasks</strong> when you save; a department with nobody allocated sends its task to its Department Head. The department message becomes the task&apos;s instructions. People allocated later from the Team tab get theirs too.</p>
     </div>
   );
 
@@ -364,7 +441,7 @@ export function ProjectFormDialog({
         <DialogHeader>
           <DialogTitle>{isEdit ? `Edit ${project.name}` : "Create project"}</DialogTitle>
           <DialogDescription>
-            {isEdit ? "Update project details. Manage departments and people from the Team tab." : "Set up the project, choose departments and allocate specific employees."}
+            {isEdit ? "Update project details, departments and allocated employees." : "Set up the project, choose departments and allocate specific employees."}
           </DialogDescription>
         </DialogHeader>
         {!isEdit ? (
@@ -381,7 +458,15 @@ export function ProjectFormDialog({
           </ol>
         ) : null}
         <form id="project-form" onSubmit={handleSubmit(onSubmit)} noValidate>
-          {isEdit ? details : step === 0 ? details : step === 1 ? team : review}
+          {isEdit ? (
+            <div className="space-y-6">
+              {details}
+              <div className="border-t pt-5">
+                <h3 className="mb-3 text-sm font-semibold">Departments &amp; team</h3>
+                {team}
+              </div>
+            </div>
+          ) : step === 0 ? details : step === 1 ? team : review}
         </form>
         <DialogFooter>
           {!isEdit && step > 0 ? (
@@ -405,4 +490,9 @@ export function ProjectFormDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Reset the wizard by mounting a fresh editing session for each opening. */
+export function ProjectFormDialog(props: React.ComponentProps<typeof ProjectFormContents>) {
+  return props.open ? <ProjectFormContents {...props} /> : null;
 }

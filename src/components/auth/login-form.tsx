@@ -64,7 +64,7 @@ export function LoginForm({ callbackUrl, reason }: { callbackUrl: string; reason
         </div>
       ) : null}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+      <form method="post" onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         <FormRow label="Work email" htmlFor="email" error={formState.errors.email?.message}>
           <Input id="email" type="email" autoComplete="email" placeholder="you@inbounderz.com" className="h-10" autoFocus aria-invalid={!!formState.errors.email} {...register("email")} />
         </FormRow>

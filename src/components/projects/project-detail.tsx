@@ -8,6 +8,7 @@ import { format, isPast } from "date-fns";
 import { toast } from "sonner";
 import {
   AlarmClock,
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   ArrowLeft,
@@ -17,6 +18,7 @@ import {
   Loader,
   Pencil,
   Plus,
+  Ticket,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -39,8 +41,14 @@ import { APPROVAL_MODE_LABELS } from "@/lib/constants";
 import type { ActivityDTO, Paginated, ProjectDetailDTO } from "@/types/dto";
 import { ProjectFormDialog } from "./project-form-dialog";
 import { ProjectMilestones } from "./project-milestones";
+import { DepartmentProgressPanel } from "./department-progress";
 import { ProjectTeam } from "./project-team";
 import { ProjectTimeline } from "./project-timeline";
+import { ProjectHandover } from "./project-handover";
+import { ProjectClosePanel } from "./project-close";
+import { useCan } from "@/components/providers/user-provider";
+import { TicketFormDialog } from "@/components/tickets/ticket-form-dialog";
+import { useWorkTickets, WorkTicketList } from "@/components/tickets/work-tickets";
 
 function ProjectActivity({ projectId }: { projectId: string }) {
   const [page, setPage] = useState(1);
@@ -69,6 +77,9 @@ export function ProjectDetail({ id }: { id: string }) {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [tasksVersion, setTasksVersion] = useState(0);
+  const [ticketOpen, setTicketOpen] = useState(false);
+  const canRaiseTicket = useCan("ticket:create");
+  const { data: tickets, mutate: mutateTickets } = useWorkTickets({ project: id }, canRaiseTicket);
 
   if (error) {
     return (
@@ -86,6 +97,7 @@ export function ProjectDetail({ id }: { id: string }) {
   const pg = p.progress;
   const countable = pg.total - pg.cancelled;
   const late = p.endDate && isPast(new Date(p.endDate)) && !["COMPLETED", "CANCELLED"].includes(p.status);
+  const projectOpen = !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status);
   const refresh = () => {
     mutate();
     setTasksVersion((v) => v + 1);
@@ -120,6 +132,7 @@ export function ProjectDetail({ id }: { id: string }) {
           </div>
           <div className="flex flex-wrap gap-2">
             {p.can.createTask ? <Button onClick={() => setTaskOpen(true)}><Plus /> New task</Button> : null}
+            {canRaiseTicket && projectOpen ? <Button variant="outline" onClick={() => setTicketOpen(true)}><Ticket /> Raise ticket</Button> : null}
             {p.can.edit ? <Button variant="outline" onClick={() => setEditOpen(true)}><Pencil /> Edit</Button> : null}
             {p.can.archive ? (
               <Button variant="outline" onClick={() => setArchiveOpen(true)}>
@@ -129,6 +142,22 @@ export function ProjectDetail({ id }: { id: string }) {
           </div>
         </div>
       </section>
+
+      {p.departmentMessages.length ? (
+        <section role="alert" aria-label="Important message from the Project Manager" className="space-y-2 rounded-xl border-2 border-amber-400 bg-amber-50 p-4 text-amber-950">
+          <p className="flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="size-4 text-amber-600" /> Important message from the Project Manager</p>
+          <ul className="space-y-2">
+            {p.departmentMessages.map((m, i) => (
+              <li key={i} className="rounded-lg bg-white/70 p-3 text-sm">
+                <p className="mb-1 flex flex-wrap items-center gap-2 text-xs"><span className="flex items-center gap-1.5 font-medium"><span className="size-2 rounded-full" style={{ backgroundColor: m.department.color }} />{m.department.name}</span>{m.by ? <span className="text-amber-800">· {m.by.name}</span> : null}{m.at ? <span className="text-amber-800">· {format(day(m.at), "d MMM yyyy")}</span> : null}</p>
+                <p className="whitespace-pre-wrap font-medium">{m.message}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {p.handover ? <ProjectHandover key={p.handover.assignmentId} project={p} onChanged={() => mutate()} /> : null}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
         <div className="flex flex-col justify-between rounded-xl border bg-card p-4 shadow-xs sm:col-span-2">
@@ -155,12 +184,14 @@ export function ProjectDetail({ id }: { id: string }) {
         <TabsList className="flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="tasks">Tasks ({pg.total})</TabsTrigger>
+          {canRaiseTicket ? <TabsTrigger value="tickets">Tickets{tickets ? ` (${tickets.length})` : ""}</TabsTrigger> : null}
           <TabsTrigger value="team">Team ({p.members.length})</TabsTrigger>
           <TabsTrigger value="documents">Documents ({p.documents.length})</TabsTrigger>
           <TabsTrigger value="activity">Activity</TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview" className="space-y-6">
+          <DepartmentProgressPanel projectId={p.id} />
           <div className="grid gap-6 xl:grid-cols-3">
             <Panel title="About" className="xl:col-span-2" bodyClassName="space-y-4 p-4">
               <p className="text-sm whitespace-pre-wrap">{p.description || <span className="text-muted-foreground">No description.</span>}</p>
@@ -194,6 +225,14 @@ export function ProjectDetail({ id }: { id: string }) {
           <TasksView key={tasksVersion} scope="all" projectId={p.id} embedded canCreateInProject={p.can.createTask} />
         </TabsContent>
 
+        {canRaiseTicket ? (
+          <TabsContent value="tickets">
+            <div className="overflow-hidden rounded-xl border bg-card">
+              <WorkTicketList tickets={tickets} showTask />
+            </div>
+          </TabsContent>
+        ) : null}
+
         <TabsContent value="team">
           <ProjectTeam project={p} onChanged={() => mutate()} />
         </TabsContent>
@@ -211,8 +250,11 @@ export function ProjectDetail({ id }: { id: string }) {
         </TabsContent>
       </Tabs>
 
+      {p.closure ? <ProjectClosePanel project={p} onClosed={() => { refresh(); mutateTickets(); }} /> : null}
+
       {p.can.edit ? <ProjectFormDialog open={editOpen} onOpenChange={setEditOpen} project={p} onSaved={() => mutate()} /> : null}
       {p.can.createTask ? <TaskFormDialog open={taskOpen} onOpenChange={setTaskOpen} projectId={p.id} onSaved={refresh} /> : null}
+      {canRaiseTicket && projectOpen ? <TicketFormDialog open={ticketOpen} onOpenChange={setTicketOpen} initialProject={p.id} onSaved={() => { refresh(); mutateTickets(); }} /> : null}
       <ConfirmDialog
         open={archiveOpen}
         onOpenChange={setArchiveOpen}

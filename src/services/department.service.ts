@@ -7,6 +7,7 @@ import { diffFields, recordAudit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { getRoleByKey } from "@/lib/roles";
 import { hasPermission } from "@/lib/permissions";
+import { MODULE_KEYS, normaliseModules } from "@/lib/modules";
 import {
   CLOSED_TASK_STATUSES,
   OPEN_PROJECT_STATUSES,
@@ -25,6 +26,7 @@ import type {
 import { Department, Project, Task, User } from "@/models";
 import type { DepartmentDetailDTO, DepartmentDTO, DepartmentOptionDTO, Paginated } from "@/types/dto";
 import { headedDepartmentIds, includesId, oid, visibleDepartmentIds, type Filter } from "./scope";
+import { markSeen } from "./seen.service";
 import { iso, toTaskSummary, toUserRef, USER_REF_FIELDS } from "./mappers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -66,8 +68,11 @@ function toDepartmentDTO(d: any, counts: Counts): DepartmentDTO {
     description: d.description ?? "",
     color: d.color ?? "#16a34a",
     status: d.status as DepartmentStatus,
+    jobRoles: d.jobRoles ?? [],
+    modules: normaliseModules(d.modules) ?? [...MODULE_KEYS],
     head: toUserRef(d.head),
     teamLeaders: (d.teamLeaders ?? []).map(toUserRef).filter(Boolean),
+    projectManagers: (d.projectManagers ?? []).map(toUserRef).filter(Boolean),
     employeeCount: counts.employees.get(id) ?? 0,
     activeProjects: counts.projects.get(id) ?? 0,
     openTasks: counts.tasks.get(id) ?? 0,
@@ -77,7 +82,7 @@ function toDepartmentDTO(d: any, counts: Counts): DepartmentDTO {
 }
 
 async function assertVisible(actor: CurrentUser, id: string) {
-  if (!hasPermission(actor.role, "department:read")) throw forbidden();
+  if (!hasPermission(actor, "department:read")) throw forbidden();
   const visible = await visibleDepartmentIds(actor);
   if (!includesId(visible, id)) throw notFound("Department not found");
 }
@@ -127,25 +132,29 @@ export async function listDepartments(
   actor: CurrentUser,
   query: ListQuery
 ): Promise<Paginated<DepartmentDTO> | DepartmentOptionDTO[]> {
-  if (!hasPermission(actor.role, "department:read")) throw forbidden();
-  const visible = await visibleDepartmentIds(actor);
+  if (!hasPermission(actor, "department:read")) throw forbidden();
+  // Task and ticket creators may direct work to any active department, so the picker isn't scoped to their own.
+  const forTasks = query.all && query.forTasks && (hasPermission(actor, "task:manage") || hasPermission(actor, "ticket:create"));
+  const visible = forTasks ? null : await visibleDepartmentIds(actor);
   const and: Filter[] = [];
   if (visible) and.push({ _id: { $in: visible } });
   if (query.q) {
     const rx = new RegExp(escapeRegex(query.q), "i");
     and.push({ $or: [{ name: rx }, { code: rx }, { description: rx }] });
   }
-  if (query.status) and.push({ status: query.status });
+  if (forTasks) and.push({ status: "ACTIVE" });
+  else if (query.status) and.push({ status: query.status });
   const filter = and.length ? { $and: and } : {};
 
   if (query.all) {
-    const rows = await Department.find(filter).select("name code color status").sort({ name: 1 }).lean();
+    const rows = await Department.find(filter).select("name code color status jobRoles").sort({ name: 1 }).lean();
     return rows.map((d) => ({
       id: d._id.toString(),
       name: d.name,
       code: d.code,
       color: d.color ?? "#16a34a",
       status: d.status as DepartmentStatus,
+      jobRoles: d.jobRoles ?? [],
     }));
   }
 
@@ -156,7 +165,7 @@ export async function listDepartments(
       .skip((query.page - 1) * query.pageSize)
       .limit(query.pageSize)
       .populate("head", USER_REF_FIELDS)
-      .populate("teamLeaders", USER_REF_FIELDS)
+      .populate("teamLeaders", USER_REF_FIELDS).populate("projectManagers", USER_REF_FIELDS)
       .lean(),
     Department.countDocuments(filter),
   ]);
@@ -171,7 +180,7 @@ async function permissionsFor(actor: CurrentUser, departmentId: string) {
   return {
     edit: isSA,
     assignHead: isSA,
-    assignLeaders: isSA || (isHead && hasPermission(actor.role, "department:assign-leaders")),
+    assignLeaders: isSA || (isHead && hasPermission(actor, "department:assign-leaders")),
     manageMembers: isSA,
     delete: isSA,
   };
@@ -181,9 +190,10 @@ export async function getDepartment(actor: CurrentUser, id: string): Promise<Dep
   await assertVisible(actor, id);
   const dept = await Department.findById(id)
     .populate("head", USER_REF_FIELDS)
-    .populate("teamLeaders", USER_REF_FIELDS)
+    .populate("teamLeaders", USER_REF_FIELDS).populate("projectManagers", USER_REF_FIELDS)
     .lean();
   if (!dept) throw notFound("Department not found");
+  markSeen(actor.id, "department", dept._id);
 
   const _id = dept._id;
   const now = new Date();
@@ -246,8 +256,22 @@ async function assertUniqueNameCode(name: string | undefined, code: string | und
   if (Object.keys(fieldErrors).length) throw conflict(Object.values(fieldErrors)[0], fieldErrors);
 }
 
+/** Project Managers must be active users holding the Project Manager role. */
+async function validPms(ids: string[] | undefined) {
+  const unique = [...new Set(ids ?? [])];
+  if (!unique.length) return [];
+  const role = await getRoleByKey("PROJECT_MANAGER");
+  const users = await User.find({ _id: { $in: unique.map(oid) } }).select("name role status").lean();
+  if (users.length !== unique.length) throw unprocessable("One or more project managers were not found", { projectManagers: "User not found" });
+  for (const u of users) {
+    if (u.status !== "ACTIVE") throw unprocessable(`${u.name} is inactive`, { projectManagers: `${u.name} is inactive` });
+    if (!role || u.role.toString() !== role.id) throw unprocessable(`${u.name} is not a Project Manager`, { projectManagers: `${u.name} does not have the Project Manager role` });
+  }
+  return unique.map(oid);
+}
+
 export async function createDepartment(actor: CurrentUser, input: CreateInput): Promise<DepartmentDTO> {
-  if (!hasPermission(actor.role, "department:create")) throw forbidden();
+  if (!hasPermission(actor, "department:create")) throw forbidden();
   await assertUniqueNameCode(input.name, input.code);
   await validateLeadership({ head: input.head || null, teamLeaders: input.teamLeaders }, null);
 
@@ -258,8 +282,11 @@ export async function createDepartment(actor: CurrentUser, input: CreateInput): 
     description: input.description ?? "",
     color: input.color,
     status: input.status,
+    jobRoles: input.jobRoles,
+    modules: input.modules,
     head: input.head ? oid(input.head) : null,
     teamLeaders,
+    projectManagers: await validPms(input.projectManagers),
     createdBy: oid(actor.id),
   });
 
@@ -296,7 +323,7 @@ export async function createDepartment(actor: CurrentUser, input: CreateInput): 
     entityId: dept._id,
   });
 
-  const fresh = await Department.findById(dept._id).populate("head", USER_REF_FIELDS).populate("teamLeaders", USER_REF_FIELDS).lean();
+  const fresh = await Department.findById(dept._id).populate("head", USER_REF_FIELDS).populate("teamLeaders", USER_REF_FIELDS).populate("projectManagers", USER_REF_FIELDS).lean();
   return toDepartmentDTO(fresh, await countsFor([dept._id]));
 }
 
@@ -318,6 +345,19 @@ export async function updateDepartment(actor: CurrentUser, id: string, input: Up
     await assertUniqueNameCode(update.name as string | undefined, update.code as string | undefined, dept._id);
   }
 
+  if (input.jobRoles !== undefined && JSON.stringify(input.jobRoles) !== JSON.stringify(dept.jobRoles ?? [])) {
+    if (!can.edit) throw forbidden("Only a Super Admin can change job roles");
+    update.jobRoles = input.jobRoles;
+  }
+
+  if (input.modules !== undefined) {
+    const current = normaliseModules(dept.modules as string[] | undefined) ?? [...MODULE_KEYS];
+    if (JSON.stringify(input.modules) !== JSON.stringify(current)) {
+      if (!can.edit) throw forbidden("Only a Super Admin can change module access");
+      update.modules = input.modules;
+    }
+  }
+
   const currentHead = dept.head ? dept.head.toString() : null;
   const newHead = input.head === undefined ? currentHead : input.head || null;
   if (newHead !== currentHead) {
@@ -331,6 +371,13 @@ export async function updateDepartment(actor: CurrentUser, id: string, input: Up
   if (leadersChanged) {
     if (!can.assignLeaders) throw forbidden("You cannot change team leaders for this department");
     update.teamLeaders = newLeaders.map(oid);
+  }
+
+  if (input.projectManagers !== undefined) {
+    if (!can.assignHead) throw forbidden("Only a Super Admin can assign project managers");
+    const next = await validPms(input.projectManagers);
+    const cur = (dept.projectManagers ?? []).map((x) => x.toString()).sort();
+    if (JSON.stringify(cur) !== JSON.stringify(next.map(String).sort())) update.projectManagers = next;
   }
 
   if (update.status === "ARCHIVED") {
@@ -347,7 +394,7 @@ export async function updateDepartment(actor: CurrentUser, id: string, input: Up
   );
 
   if (!Object.keys(update).length) {
-    const same = await Department.findById(id).populate("head", USER_REF_FIELDS).populate("teamLeaders", USER_REF_FIELDS).lean();
+    const same = await Department.findById(id).populate("head", USER_REF_FIELDS).populate("teamLeaders", USER_REF_FIELDS).populate("projectManagers", USER_REF_FIELDS).lean();
     return toDepartmentDTO(same, await countsFor([dept._id]));
   }
 
@@ -358,7 +405,7 @@ export async function updateDepartment(actor: CurrentUser, id: string, input: Up
     await User.updateMany({ _id: { $in: newLeaders.map(oid) }, department: null }, { $set: { department: dept._id } });
   }
 
-  const changes = diffFields(before, update, [...generalFields, "head", "teamLeaders"]);
+  const changes = diffFields(before, update, [...generalFields, "jobRoles", "modules", "head", "teamLeaders", "projectManagers"]);
   await recordAudit({
     actorId: actor.id,
     action: update.head !== undefined ? "department.assign_head" : leadersChanged ? "department.assign_leaders" : "department.update",
@@ -395,7 +442,7 @@ export async function updateDepartment(actor: CurrentUser, id: string, input: Up
     });
   }
 
-  const fresh = await Department.findById(id).populate("head", USER_REF_FIELDS).populate("teamLeaders", USER_REF_FIELDS).lean();
+  const fresh = await Department.findById(id).populate("head", USER_REF_FIELDS).populate("teamLeaders", USER_REF_FIELDS).populate("projectManagers", USER_REF_FIELDS).lean();
   return toDepartmentDTO(fresh, await countsFor([dept._id]));
 }
 
@@ -404,7 +451,7 @@ export async function manageDepartmentMembers(
   id: string,
   input: MembersInput
 ): Promise<{ added: number; removed: number }> {
-  if (!hasPermission(actor.role, "department:manage-members")) throw forbidden();
+  if (!hasPermission(actor, "department:manage-members")) throw forbidden();
   const dept = await Department.findById(id).select("name status");
   if (!dept) throw notFound("Department not found");
 
@@ -462,7 +509,7 @@ export async function manageDepartmentMembers(
 }
 
 export async function deleteDepartment(actor: CurrentUser, id: string): Promise<void> {
-  if (!hasPermission(actor.role, "department:delete")) throw forbidden();
+  if (!hasPermission(actor, "department:delete")) throw forbidden();
   const dept = await Department.findById(id).select("name code");
   if (!dept) throw notFound("Department not found");
 

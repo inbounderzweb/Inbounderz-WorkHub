@@ -1,11 +1,12 @@
 import { cn } from "@/lib/utils";
-import { humanize, type RoleKey, type TaskPriority, type TaskStatus, type UserStatus, type ProjectStatus } from "@/lib/constants";
+import { humanize, projectStatusLabel, type RoleKey, type TaskPriority, type TaskStatus, type TicketStatus, type UserStatus, type ProjectStatus } from "@/lib/constants";
 
 const base = "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap";
 
 const ROLE_STYLES: Record<RoleKey, string> = {
   SUPER_ADMIN: "border-emerald-200 bg-emerald-50 text-emerald-800",
   PROJECT_MANAGER: "border-sky-200 bg-sky-50 text-sky-800",
+  SALES_EXECUTIVE: "border-rose-200 bg-rose-50 text-rose-800",
   DEPARTMENT_HEAD: "border-violet-200 bg-violet-50 text-violet-800",
   TEAM_LEADER: "border-amber-200 bg-amber-50 text-amber-800",
   EMPLOYEE: "border-slate-200 bg-slate-50 text-slate-700",
@@ -74,6 +75,10 @@ export function PriorityBadge({ priority }: { priority: TaskPriority }) {
 }
 
 const PROJECT_STATUS_STYLES: Record<ProjectStatus, string> = {
+  DRAFT: "border-slate-200 bg-white text-slate-600 border-dashed",
+  HANDOVER_PENDING: "border-amber-200 bg-amber-50 text-amber-700",
+  PM_ACCEPTED: "border-teal-200 bg-teal-50 text-teal-700",
+  PM_REJECTED: "border-rose-200 bg-rose-50 text-rose-700",
   PLANNING: "border-slate-200 bg-slate-50 text-slate-700",
   ACTIVE: "border-emerald-200 bg-emerald-50 text-emerald-700",
   ON_HOLD: "border-amber-200 bg-amber-50 text-amber-700",
@@ -82,7 +87,7 @@ const PROJECT_STATUS_STYLES: Record<ProjectStatus, string> = {
 };
 
 export function ProjectStatusBadge({ status }: { status: ProjectStatus }) {
-  return <span className={cn(base, PROJECT_STATUS_STYLES[status])}>{humanize(status)}</span>;
+  return <span className={cn(base, PROJECT_STATUS_STYLES[status])}>{projectStatusLabel(status)}</span>;
 }
 
 export function DepartmentChip({ name, color, className }: { name: string; color: string; className?: string }) {
@@ -92,4 +97,24 @@ export function DepartmentChip({ name, color, className }: { name: string; color
       <span className="truncate">{name}</span>
     </span>
   );
+}
+
+const TICKET_STATUS_STYLES: Record<TicketStatus, string> = {
+  DRAFT: "border-slate-200 bg-white text-slate-500 border-dashed",
+  PENDING_APPROVAL: "border-amber-200 bg-amber-50 text-amber-800",
+  UNDER_REVIEW: "border-violet-200 bg-violet-50 text-violet-700",
+  PENDING_CLARIFICATION: "border-orange-200 bg-orange-50 text-orange-700",
+  APPROVED: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  UNASSIGNED: "border-rose-200 bg-rose-50 text-rose-700",
+  ASSIGNED: "border-sky-200 bg-sky-50 text-sky-700",
+  IN_PROGRESS: "border-blue-200 bg-blue-50 text-blue-700",
+  ON_HOLD: "border-amber-200 bg-amber-50 text-amber-700",
+  SUBMITTED_FOR_REVIEW: "border-violet-200 bg-violet-50 text-violet-700",
+  COMPLETED: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  REJECTED: "border-red-200 bg-red-50 text-red-700",
+  CANCELLED: "border-slate-200 bg-slate-100 text-slate-500",
+};
+
+export function TicketStatusBadge({ status }: { status: TicketStatus }) {
+  return <span className={cn(base, TICKET_STATUS_STYLES[status])}>{humanize(status)}</span>;
 }

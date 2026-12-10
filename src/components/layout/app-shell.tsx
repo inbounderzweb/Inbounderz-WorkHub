@@ -11,7 +11,9 @@ import { Sidebar, SidebarNav } from "./sidebar";
 import { Logo } from "./logo";
 import { GlobalSearch } from "./global-search";
 import { NotificationsMenu } from "./notifications-menu";
+import { hasModule } from "@/lib/modules";
 import { UserMenu } from "./user-menu";
+import { CloseProjectReminder } from "@/components/projects/project-close";
 
 const COLLAPSE_KEY = "workhub.sidebar.collapsed";
 
@@ -63,13 +65,14 @@ export function AppShell({ user, children }: { user: ClientUser; children: React
                 <GlobalSearch />
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                <NotificationsMenu />
+                {hasModule(user.modules, "notifications") ? <NotificationsMenu /> : null}
                 <UserMenu />
               </div>
             </header>
             <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
           </div>
         </div>
+        {hasModule(user.modules, "projects") ? <CloseProjectReminder /> : null}
       </SWRConfig>
     </UserProvider>
   );

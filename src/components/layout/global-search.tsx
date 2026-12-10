@@ -17,9 +17,10 @@ import { Spinner } from "@/components/ui/spinner";
 import { useDebounce } from "@/hooks/use-debounce";
 import { fetcher, qs } from "@/lib/http";
 import type { SearchResultDTO } from "@/types/dto";
-import { NAV } from "./nav";
+import { NAV, navAllowed } from "./nav";
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { hasPermission } from "@/lib/permissions";
+import { hasModule, modulesForHref } from "@/lib/modules";
 
 export function GlobalSearch() {
   const [open, setOpen] = useState(false);
@@ -49,7 +50,11 @@ export function GlobalSearch() {
     router.push(href);
   };
 
-  const pages = NAV.flatMap((s) => s.items).filter((i) => !i.permission || hasPermission(user.role, i.permission));
+  const pages = NAV.flatMap((s) => s.items).filter((i) => {
+    if (!navAllowed(i, (p) => hasPermission(user, p))) return false;
+    const modules = modulesForHref(i.href);
+    return !modules || hasModule(user.modules, ...modules);
+  });
   const hasResults = !!data && (data.employees.length || data.departments.length || data.projects.length || data.tasks.length);
 
   return (

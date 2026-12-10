@@ -43,7 +43,7 @@ export function UserMenu() {
             <UserCircle /> My profile
           </Link>
         </DropdownMenuItem>
-        {hasPermission(user.role, "settings:manage") ? (
+        {hasPermission(user, "settings:manage") ? (
           <DropdownMenuItem asChild>
             <Link href="/settings">
               <Settings /> Settings

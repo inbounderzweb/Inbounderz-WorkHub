@@ -14,11 +14,15 @@ import { Spinner } from "@/components/ui/spinner";
 import { FormRow } from "@/components/shared/form-row";
 import { EmployeePicker } from "@/components/shared/employee-picker";
 import { useEmployeeOptions } from "@/hooks/use-options";
+import { useCurrentUser } from "@/components/providers/user-provider";
 import { createDepartmentSchema, type CreateDepartmentInput } from "@/lib/validations/department";
 import { api } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import { cn } from "@/lib/utils";
 import type { DepartmentDTO } from "@/types/dto";
+import { MODULE_KEYS } from "@/lib/modules";
+import { JobRolesInput } from "./job-roles-input";
+import { ModuleAccessInput } from "./module-access-input";
 
 export const DEPARTMENT_COLORS = ["#16a34a", "#0891b2", "#2563eb", "#9333ea", "#db2777", "#ea580c", "#ca8a04", "#475569"];
 
@@ -27,10 +31,13 @@ function defaults(d?: DepartmentDTO): CreateDepartmentInput {
     name: d?.name ?? "",
     code: d?.code ?? "",
     description: d?.description ?? "",
+    jobRoles: d?.jobRoles ?? [],
     head: d?.head?.id ?? "",
     teamLeaders: d?.teamLeaders.map((t) => t.id) ?? [],
+    projectManagers: d?.projectManagers?.map((t) => t.id) ?? [],
     status: d?.status ?? "ACTIVE",
     color: d?.color ?? DEPARTMENT_COLORS[0],
+    modules: d?.modules ?? [...MODULE_KEYS],
   };
 }
 
@@ -46,6 +53,7 @@ export function DepartmentFormDialog({
   onSaved?: (d: DepartmentDTO) => void;
 }) {
   const isEdit = !!department;
+  const me = useCurrentUser();
   const { register, handleSubmit, control, formState, reset, setError } = useForm<CreateDepartmentInput>({
     resolver: zodResolver(createDepartmentSchema) as never,
     defaultValues: defaults(department),
@@ -55,6 +63,7 @@ export function DepartmentFormDialog({
   }, [open, department, reset]);
 
   const { data: heads, isLoading: headsLoading } = useEmployeeOptions({ role: "DEPARTMENT_HEAD", status: "ACTIVE" }, open);
+  const { data: pms, isLoading: pmsLoading } = useEmployeeOptions({ role: "PROJECT_MANAGER", status: "ACTIVE" }, open && me.role === "SUPER_ADMIN");
   const { data: leaders, isLoading: leadersLoading } = useEmployeeOptions({ role: "TEAM_LEADER", status: "ACTIVE" }, open);
   // Team leaders must belong to this department (or be unassigned and join it).
   const leaderOptions = leaders?.filter((l) => !l.departmentId || l.departmentId === department?.id);
@@ -115,6 +124,22 @@ export function DepartmentFormDialog({
               )}
             />
           </FormRow>
+          <FormRow label="Job roles" htmlFor="d-job-role" error={e.jobRoles?.message ?? e.jobRoles?.find?.((r) => r?.message)?.message} description="Offered in the Job role dropdown for employees in this department." className="sm:col-span-2">
+            <Controller
+              control={control}
+              name="jobRoles"
+              render={({ field }) => <JobRolesInput id="d-job-role" value={field.value ?? []} onChange={field.onChange} />}
+            />
+          </FormRow>
+          {me.role === "SUPER_ADMIN" ? (
+            <FormRow label="Module access" htmlFor="d-modules" error={e.modules?.message} description="Employees in this department only see the modules ticked here. Super Admins always see everything; My Profile is always available." className="sm:col-span-2">
+              <Controller
+                control={control}
+                name="modules"
+                render={({ field }) => <ModuleAccessInput id="d-modules" value={field.value ?? []} onChange={field.onChange} invalid={!!e.modules} />}
+              />
+            </FormRow>
+          ) : null}
           <FormRow label="Department head" htmlFor="d-head" error={e.head?.message} description="Only users with the Department Head role are listed." className="sm:col-span-2">
             <Controller
               control={control}
@@ -133,6 +158,17 @@ export function DepartmentFormDialog({
               )}
             />
           </FormRow>
+          {me.role === "SUPER_ADMIN" ? (
+            <FormRow label="Ticket approvers (Project Managers)" htmlFor="d-pms" error={e.projectManagers?.message} description="They approve and assign tickets raised to this department. Without one, only a Super Admin can triage." className="sm:col-span-2">
+              <Controller
+                control={control}
+                name="projectManagers"
+                render={({ field }) => (
+                  <EmployeePicker id="d-pms" multiple options={pms} loading={pmsLoading} value={field.value ?? []} onChange={field.onChange} placeholder="Select project managers" emptyText="No active Project Managers." invalid={!!e.projectManagers} />
+                )}
+              />
+            </FormRow>
+          ) : null}
           {isEdit ? (
             <FormRow label="Status" htmlFor="d-status" error={e.status?.message} description="Archived departments can't receive new employees." className="sm:col-span-2">
               <Controller
