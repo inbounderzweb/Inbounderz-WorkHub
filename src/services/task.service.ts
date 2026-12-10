@@ -1,4 +1,5 @@
 import "server-only";
+import { getRoleByKey } from "@/lib/roles";
 import type { Types } from "mongoose";
 import type { z } from "zod";
 import { utcDayRange } from "@/lib/dates";
@@ -544,7 +545,7 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
     can: {
       edit: r.reassign && writable,
       reassign: r.reassign && writable,
-      requestWorkApproval: writable && r.reassign && !canManageProject(ctx, task.project) && ["BACKLOG", "TODO"].includes(task.status) && task.workApproval?.status !== "PENDING",
+      requestWorkApproval: writable && r.reassign && !canManageProject(ctx, task.project) && ["BACKLOG", "TODO"].includes(task.status) && task.workApproval?.status !== "PENDING" && !(await authorisedByManager(task)),
       reviewWorkRequest: writable && canManageProject(ctx, task.project) && task.workApproval?.status === "PENDING" && (ctx.isAdmin || s(task.workApproval?.requestedBy) !== user.id),
       review: writable && reviewAvailable(workflowContext(task, r)),
       comment: writable && (workers || canViewTask(ctx, task)),
@@ -875,6 +876,21 @@ export async function assignTask(user: CurrentUser, id: string, input: z.output<
 }
 
 /** Review of the proposed work and assignment before execution, separate from completion review. */
+/**
+ * Whether a Project Manager (or Super Admin) has already authorised the work: they created or assigned the task,
+ * or approved a request for it. Asking them again would only block work they handed out. If they asked for
+ * changes, it has to be requested again.
+ */
+async function authorisedByManager(task: any): Promise<boolean> {
+  const state = task.workApproval?.status;
+  if (state === "APPROVED") return true;
+  if (state === "PENDING" || state === "CHANGES_REQUESTED") return false;
+  const people = [task.createdBy, task.assignedBy].filter(Boolean).map((u: any) => u._id ?? u);
+  if (!people.length) return false;
+  const managers = await Promise.all([getRoleByKey("PROJECT_MANAGER"), getRoleByKey("SUPER_ADMIN")]);
+  return !!(await User.exists({ _id: { $in: people }, role: { $in: managers.map((r) => oid(r.id)) } }));
+}
+
 export async function workApprovalAction(user: CurrentUser, id: string, input: z.output<typeof workApprovalSchema>): Promise<void> {
   const { ctx, task, project } = await loadTaskForUser(user, id);
   assertWritable(project);
@@ -884,6 +900,7 @@ export async function workApprovalAction(user: CurrentUser, id: string, input: z
     if (manager || !roles(ctx, task).reassign) throw forbidden("Only the work requester or department leaders can request approval");
     if (!["BACKLOG", "TODO"].includes(task.status) || task.timer?.running) throw unprocessable("Request approval before work starts");
     if (task.workApproval?.status === "PENDING") throw conflict("This request is already awaiting Project Manager approval");
+    if (await authorisedByManager(task)) throw conflict("The Project Manager already assigned this work. You can start it now.");
     if (task.description.trim().length < 3) throw unprocessable("Add a work description before requesting approval");
     const result = await Task.updateOne({ _id: task._id, updatedAt: task.updatedAt }, { $set: {
       assignedBy: null, workApproval: { status: "PENDING", requestedBy: oid(user.id), requestedAt: new Date(), reviewedBy: null, reviewedAt: null, comment: input.comment },

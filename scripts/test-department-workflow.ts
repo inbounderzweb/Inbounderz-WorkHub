@@ -210,6 +210,19 @@ async function main() {
       const t = await createTicket(sharon, createTicketSchema.parse({ title: "Need reference files", description: "Missing videos", targetDepartment: String(video._id), task: out.taskId }));
       assert.equal(String((await (await import("@/models")).Ticket.findById(t.id).lean())!.task), out.taskId);
       await assert.rejects(createTicket(empA, createTicketSchema.parse({ title: "Not mine to raise", description: "x", targetDepartment: String(video._id), task: out.taskId })));
+      // Whoever triages it (here the Super Admin: no project, so no Project Manager) sees it first, marked new, with who raised it.
+      const { listTickets, getTicket } = await import("@/services/ticket.service");
+      const { ticketListQuerySchema } = await import("@/lib/validations/ticket");
+      const triage = await actor("triage-admin", "SUPER_ADMIN", null);
+      const incoming = await listTickets(triage, ticketListQuerySchema.parse({ scope: "queue" }));
+      const row = incoming.items.find((x) => x.id === t.id)!;
+      assert.equal(row.isNew, true);
+      assert.equal(row.createdBy?.name, "sharon");
+      assert.equal((await listTickets(sharon, ticketListQuerySchema.parse({ scope: "raised" }))).items.find((x) => x.id === t.id)!.isNew, false, "your own ticket is never 'new' to you");
+      assert.equal(incoming.items[0].id, t.id, "newest first");
+      await getTicket(triage, t.id);
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal((await listTickets(triage, ticketListQuerySchema.parse({ scope: "queue" }))).items.find((x) => x.id === t.id)!.isNew, false, "opened: no longer new");
     });
     console.log(`${count} department workflow checks passed.`);
   } finally { await mongoose.disconnect(); await server.stop(); }

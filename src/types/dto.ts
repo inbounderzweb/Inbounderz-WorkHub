@@ -445,6 +445,10 @@ export type TicketDTO = {
   /** Item counts across all deliverables; null when the ticket has none (older tickets). */
   deliverableSummary: DeliverableSummaryDTO | null;
   createdAt: string;
+  /** For the viewer: someone else's ticket they have never opened. */
+  isNew?: boolean;
+  /** For the viewer: changed since they last opened it. */
+  updatedSinceSeen?: boolean;
   updatedAt: string;
 };
 

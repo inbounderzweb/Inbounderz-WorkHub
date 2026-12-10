@@ -1,4 +1,5 @@
 import "server-only";
+import { scopeToDepartments } from "./service-type.service";
 import { createAllocationTasks } from "./project-tasks.service";
 import type { Types } from "mongoose";
 import type { z } from "zod";
@@ -338,6 +339,10 @@ export async function getProject(user: CurrentUser, id: string): Promise<Project
     services: view.services,
     departmentRequests: view.departmentRequests,
     // Everyone sees only the messages written for their own department, except the Project Manager, Sales and Admin.
+    // Departments read only their own services in the description; whoever runs or sells the project reads all of it.
+    ...(manage || ["SUPER_ADMIN", "PROJECT_MANAGER", "SALES_EXECUTIVE"].includes(user.role)
+      ? {}
+      : { description: await scopeToDepartments((p as any)?.description ?? "", [...ctx.headed, ...ctx.led, ...(user.departmentId ? [user.departmentId] : [])]) }),
     departmentMessages: ((p as any)?.departmentMessages ?? [])
       .filter((m: any) => ["SUPER_ADMIN", "PROJECT_MANAGER", "SALES_EXECUTIVE"].includes(user.role) || String(m.department?._id) === user.departmentId || ctx.headed.has(String(m.department?._id)) || ctx.led.has(String(m.department?._id)))
       .map((m: any) => ({ department: { id: String(m.department?._id), name: m.department?.name ?? "Department", color: m.department?.color ?? "#16a34a" }, message: m.message, by: toUserRef(m.by), at: iso(m.at) })),

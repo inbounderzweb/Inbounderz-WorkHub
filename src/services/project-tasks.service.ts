@@ -4,6 +4,7 @@ import type { CurrentUser } from "@/lib/auth/current-user";
 import { notify } from "@/lib/notify";
 import { Department, Project, ProjectDepartment, ProjectMember, ProjectService, Task, User } from "@/models";
 import { oid } from "./scope";
+import { scopeToDepartments } from "./service-type.service";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -64,9 +65,11 @@ export async function createAllocationTasks(
     if (!people.length) { if (!only.users) out.unassigned.push(dept.name); continue; }
 
     const message = (project.departmentMessages ?? []).find((m: any) => String(m.department) === id)?.message ?? "";
+    // Only this department's part of the description: not what other departments were asked to do.
+    const about = await scopeToDepartments(project.description ?? "", [id]);
     const description = [
       message ? `Instructions for ${dept.name}: ${message}` : "",
-      project.description ? `About the project: ${project.description}` : "",
+      about ? `About the project: ${about}` : "",
       project.client ? `Client: ${project.client}` : "",
     ].filter(Boolean).join("\n\n");
     const checklist = await checklistFor(id);

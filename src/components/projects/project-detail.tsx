@@ -41,6 +41,7 @@ import { APPROVAL_MODE_LABELS } from "@/lib/constants";
 import type { ActivityDTO, Paginated, ProjectDetailDTO } from "@/types/dto";
 import { ProjectFormDialog } from "./project-form-dialog";
 import { ProjectMilestones } from "./project-milestones";
+import { DepartmentProgressPanel } from "./department-progress";
 import { ProjectTeam } from "./project-team";
 import { ProjectTimeline } from "./project-timeline";
 import { ProjectHandover } from "./project-handover";
@@ -190,6 +191,7 @@ export function ProjectDetail({ id }: { id: string }) {
         </TabsList>
 
         <TabsContent value="overview" className="space-y-6">
+          <DepartmentProgressPanel projectId={p.id} />
           <div className="grid gap-6 xl:grid-cols-3">
             <Panel title="About" className="xl:col-span-2" bodyClassName="space-y-4 p-4">
               <p className="text-sm whitespace-pre-wrap">{p.description || <span className="text-muted-foreground">No description.</span>}</p>

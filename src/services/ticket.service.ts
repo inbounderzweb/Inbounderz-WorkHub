@@ -13,7 +13,7 @@ import {
   type Availability,
   type TicketStatus,
 } from "@/lib/constants";
-import { Department, nextSequence, Ticket, TicketActivity, User } from "@/models";
+import { Department, nextSequence, Ticket, TicketActivity, User, SeenItem } from "@/models";
 import { canReviewDeliverable, pendingReviewers, requiredReviewers, isReviewOverdue, reviewAlreadyStarted, reviewRoutedTo, reviewerProblem } from "@/lib/ticket-review";
 import {
   applyProgress,
@@ -1253,8 +1253,13 @@ export async function listTickets(user: CurrentUser, query: ListQuery): Promise<
   }
   const positions = queueOwner && query.view !== "closed" ? await queuePositions(queueOwner) : null;
   const mayReorder = positions ? await reorderAuthority(user) : null;
+  // New = someone else's ticket this person has never opened; updated = changed since they last opened it.
+  const seenRows: any[] = rows.length ? await SeenItem.find({ user: oid(user.id), kind: "ticket", entity: { $in: rows.map((r) => r._id) } }).select("entity at").lean() : [];
+  const seenAt = new Map(seenRows.map((x) => [String(x.entity), new Date(x.at).getTime()]));
   const items = rows.map((r) => {
-    const dto = toDTO(r);
+    const mine = String(r.createdBy?._id ?? r.createdBy ?? "") === user.id;
+    const seen = seenAt.get(String(r._id));
+    const dto = { ...toDTO(r), isNew: !mine && seen === undefined, updatedSinceSeen: seen !== undefined && new Date(r.updatedAt).getTime() > seen + 1000 };
     if (!positions) return dto;
     const position = positions.get(dto.id) ?? null;
     return { ...dto, queuePosition: position, queueSize: positions.size, canReorder: position !== null && !!mayReorder?.(r) };

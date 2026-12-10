@@ -72,6 +72,51 @@ async function main() {
       assert.ok(await Notification.exists({ recipient: pm, title: /No one to give/ }), "the PM hears that IT has nobody");
     });
 
+    await check("each department reads only its own services in the task and on the project page", async () => {
+      const { ensureServiceTypes } = await import("@/services/service-type.service");
+      const { ServiceTypeOption } = await import("@/models");
+      await ensureServiceTypes();
+      await ServiceTypeOption.updateOne({ key: "WEBSITE" }, { departments: [web._id] });
+      await ServiceTypeOption.updateOne({ key: "VIDEO" }, { departments: [gfx._id] });
+      const description = "Website Development: 12 pages\nVideo Production: 20 videos\nLaunch before March.";
+      const p = await projects.createProject(await as(pm), createProjectSchema.parse({ name: "Two services", departments: [String(web._id), String(gfx._id)], status: "ACTIVE", description }));
+      const textFor = async (dept: mongoose.Types.ObjectId) => ((await Task.findOne({ project: p.id, department: dept }).lean()) as any).description as string;
+      const webText = await textFor(web._id);
+      assert.match(webText, /12 pages/);
+      assert.doesNotMatch(webText, /20 videos/);
+      assert.match(webText, /Launch before March/, "general text reaches every department");
+      const gfxText = await textFor(gfx._id);
+      assert.match(gfxText, /20 videos/);
+      assert.doesNotMatch(gfxText, /12 pages/);
+      assert.equal((await projects.getProject(await as(webHead), p.id)).description, "Website Development: 12 pages\nLaunch before March.");
+      assert.equal((await projects.getProject(await as(pm), p.id)).description, description, "the Project Manager sees everything");
+    });
+
+    await check("a task the Project Manager assigned needs no approval to start", async () => {
+      const t: any = await Task.findOne({ project: projectId, owner: gfxHead }).lean();
+      const id = String(t._id);
+      assert.equal((await tasks.getTask(await as(gfxHead), id)).can.requestWorkApproval, false, "no 'Request Project Manager approval' button");
+      await assert.rejects(tasks.workApprovalAction(await as(gfxHead), id, { action: "REQUEST", comment: "" } as any), /already assigned this work/);
+      await tasks.changeTaskStatus(await as(gfxHead), id, "IN_PROGRESS", "");
+      await tasks.changeTaskStatus(await as(gfxHead), id, "TODO", "");
+    });
+
+    await check("department progress: everyone's for the Project Manager, only their own for a department", async () => {
+      const { departmentProgress } = await import("@/services/department-progress.service");
+      const t: any = await Task.findOne({ project: projectId, owner: dev1 }).lean();
+      await tasks.changeTaskStatus(await as(dev1), String(t._id), "IN_PROGRESS", "");
+      const all = await departmentProgress(await as(pm), projectId);
+      assert.deepEqual(all.map((d) => d.name), ["Design", "IT", "Web"]);
+      const webRow = all.find((d) => d.name === "Web")!;
+      assert.deepEqual([webRow.counts.total, webRow.counts.inProgress, webRow.counts.completed, webRow.percent], [2, 1, 0, 0]);
+      assert.equal(webRow.counts.overdue, 2, "this project's deadline has passed");
+      assert.equal(webRow.state, "NEEDS_ATTENTION");
+      assert.equal(all.find((d) => d.name === "IT")!.state, "NO_TASKS");
+      assert.ok(webRow.updates.some((u) => u.by === "dev1"), "latest updates name who did what");
+      assert.deepEqual((await departmentProgress(await as(gfxHead), projectId)).map((d) => d.name), ["Design"]);
+      await tasks.changeTaskStatus(await as(dev1), String(t._id), "TODO", "");
+    });
+
     await check("running it again creates nothing new", async () => {
       const r = await createAllocationTasks(await as(pm), projectId);
       assert.equal(r.created, 0);

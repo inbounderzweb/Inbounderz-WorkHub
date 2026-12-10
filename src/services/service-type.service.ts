@@ -210,3 +210,24 @@ export function servicesForDepartment(delivery: Map<string, ServiceDelivery>, se
   return mine.map(({ s, d }) => `${d!.name}${s.confirmedScope ? ` (${s.confirmedScope.slice(0, 120)})` : ""}.${checklistText(d!.checklist, 5)}`).join(" ");
 }
 
+
+/**
+ * A project description often lists every service the client asked for, one "<Service>: <details>" line each
+ * (the project form fills it in that way). This keeps only the lines for services these departments deliver
+ * (Settings → Service types), so a department never reads another department's work. Everything else, such as
+ * general text the Project Manager typed, and services with no delivering department, is left as it is.
+ */
+export async function scopeToDepartments(text: string, departmentIds: Iterable<string>): Promise<string> {
+  if (!text) return "";
+  await ensureServiceTypes();
+  const mine = new Set(departmentIds);
+  const types: any[] = await ServiceTypeOption.find().select("key departments").lean();
+  return text
+    .split("\n")
+    .filter((line) => {
+      const service = types.find((t) => line.startsWith(`${serviceLabel(t.key)}:`));
+      return !service?.departments?.length || service.departments.some((d: unknown) => mine.has(String(d)));
+    })
+    .join("\n")
+    .trim();
+}

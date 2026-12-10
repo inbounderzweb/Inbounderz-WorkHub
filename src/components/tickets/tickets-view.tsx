@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import useSWR from "swr";
-import { format } from "date-fns";
+import { format, formatDistanceToNowStrict } from "date-fns";
 import { ArrowRight, ChevronDown, ChevronUp, ChevronsUp, GripVertical, ClipboardList, FilterX, History, Hourglass, Inbox, MessageCircleQuestion, PlayCircle, Plus, Search, Send, Ticket } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -72,11 +72,31 @@ function Due({ t }: { t: TicketDTO }) {
 
 /**
  * `assignedOnly` + `fixedView` are used by My Tasks, which shows the viewer's assigned work as two
- * separate lists (active / completed). The Tickets page is about requests, so it has no "assigned to me" tab.
+ * separate lists (active / completed). The Tickets page lists them too, under "Assigned to me", so the
+ * sidebar's ticket count always leads to a tab that shows the ticket.
  */
-export function TicketsView({ initialScope = "raised", embedded = false, assignedOnly = false, fixedView }: { initialScope?: Scope; embedded?: boolean; assignedOnly?: boolean; fixedView?: View }) {
+/** Where tickets waiting on this person are: to approve, then assigned to them, then their department's. */
+function incomingScope(s: TicketSummaryDTO | undefined): Scope | null {
+  if (!s) return null;
+  if (s.queue && s.queue.pendingApproval + s.queue.underReview + s.queue.unassigned > 0) return "queue";
+  if (s.assigned.total - s.assigned.closed > 0) return "assigned";
+  if (s.department && s.department.open > 0) return "department";
+  if (s.queue) return "queue";
+  return "raised";
+}
+
+/** "2 h ago" for recent tickets, the date for older ones; the exact time on hover. */
+function Ago({ iso }: { iso: string }) {
+  const d = new Date(iso);
+  const [now] = useState(() => Date.now());
+  const days = (now - d.getTime()) / 86_400_000;
+  return <time dateTime={iso} title={format(d, "d MMM yyyy, h:mm a")}>{days < 7 ? `${formatDistanceToNowStrict(d)} ago` : format(d, "d MMM yyyy")}</time>;
+}
+
+export function TicketsView({ initialScope, embedded = false, assignedOnly = false, fixedView }: { initialScope?: Scope; embedded?: boolean; assignedOnly?: boolean; fixedView?: View }) {
   const router = useRouter();
-  const [scope, setScope] = useState<Scope>(assignedOnly ? "assigned" : initialScope);
+  // Without an explicit tab, open where tickets raised TO this person wait (once the counts are known).
+  const [picked, setScope] = useState<Scope | null>(assignedOnly ? "assigned" : initialScope ?? null);
   const [q, setQ] = useState("");
   const [view, setViewState] = useState<View>(fixedView ?? "open");
   const [status, setStatus] = useState("");
@@ -92,27 +112,29 @@ export function TicketsView({ initialScope = "raised", embedded = false, assigne
   const [pageSize, setPageSize] = useState(10);
   const [createOpen, setCreateOpen] = useState(false);
 
-  const { data: summary, mutate: mutateSummary } = useSWR<TicketSummaryDTO>("/api/tickets/summary", fetcher, { refreshInterval: embedded ? 30_000 : 0 });
+  const { data: summary, mutate: mutateSummary } = useSWR<TicketSummaryDTO>("/api/tickets/summary", fetcher, { refreshInterval: 30_000 });
+  const scope: Scope = picked ?? incomingScope(summary) ?? "raised";
+  const waitingForSummary = !picked && !summary;
   const { data: departments } = useDepartmentOptions();
   const { data: queues } = useSWR<TeamWorkloadDTO[]>(scope === "employee" ? "/api/tickets/queues" : null, fetcher, { refreshInterval: 30_000 });
   const employeeId = scope === "employee" ? (queues?.some((x) => x.id === employee) ? employee : ((queues?.find((x) => x.ticketItems > 0) ?? queues?.[0])?.id ?? "")) : "";
   const params = { scope, assignee: employeeId, view, q, status, priority, department, overdue: overdue ? "1" : "", sort, page, pageSize };
   const waitingForEmployee = scope === "employee" && !employeeId;
-  const { data, error, isLoading, mutate } = useSWR<Paginated<TicketDTO>>(waitingForEmployee ? null : `/api/tickets${qs(params)}`, fetcher, {
+  const { data, error, isLoading, mutate } = useSWR<Paginated<TicketDTO>>(waitingForEmployee || waitingForSummary ? null : `/api/tickets${qs(params)}`, fetcher, {
     keepPreviousData: true,
     // The assignee must see a manager's re-ordering without refreshing; managers see each other's changes too.
-    refreshInterval: embedded || scope === "assigned" || scope === "employee" ? 30_000 : 0,
+    // New tickets appear without a reload.
+    refreshInterval: 30_000,
   });
 
   const tabs = useMemo(() => {
-    const t: { value: Scope; label: string; count?: number }[] = [
-      { value: "raised", label: "Raised by me" },
-    ];
-    if (summary?.queue) {
-      t.push({ value: "queue", label: "Approval queue", count: summary.queue.pendingApproval + summary.queue.underReview + summary.queue.unassigned });
-      t.push({ value: "employee", label: "Employee queues" });
-    }
-    if (summary?.department) t.push({ value: "department", label: "Department", count: summary.department.open });
+    // Tickets raised TO you come first; your own requests after.
+    const t: { value: Scope; label: string; count?: number }[] = [];
+    if (summary?.queue) t.push({ value: "queue", label: "Approval queue", count: summary.queue.pendingApproval + summary.queue.underReview + summary.queue.unassigned });
+    t.push({ value: "assigned", label: "Assigned to me", count: summary ? summary.assigned.total - summary.assigned.closed : undefined });
+    if (summary?.department) t.push({ value: "department", label: "My department", count: summary.department.open });
+    if (summary?.queue) t.push({ value: "employee", label: "Employee queues" });
+    t.push({ value: "raised", label: "Raised by me" });
     return t;
   }, [summary]);
   const isAdmin = !!summary?.queue && !!summary?.department;
@@ -157,13 +179,6 @@ export function TicketsView({ initialScope = "raised", embedded = false, assigne
         description="Requests within and across departments. The selected Project Manager reviews the request and assigns the work."
         actions={<Button onClick={() => setCreateOpen(true)}><Plus /> Raise ticket</Button>}
       /> : null}
-
-      {!assignedOnly && summary && summary.assigned.total - summary.assigned.closed > 0 ? (
-        <Link href="/my-tasks" className="flex items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm shadow-xs hover:bg-muted/40">
-          <span><span className="font-medium">{summary.assigned.total - summary.assigned.closed} ticket{summary.assigned.total - summary.assigned.closed === 1 ? "" : "s"} assigned to you.</span> <span className="text-muted-foreground">Work on them from My Tasks.</span></span>
-          <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
-        </Link>
-      ) : null}
 
       {summary && cards.length ? (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
@@ -263,6 +278,11 @@ export function TicketsView({ initialScope = "raised", embedded = false, assigne
           />
         ) : (
           <>
+            {!manual && items.some((t) => t.isNew) ? (
+              <p className="border-b bg-primary/[0.04] px-4 py-2 text-xs text-muted-foreground">
+                <span className="font-medium text-primary">{items.filter((t) => t.isNew).length} new</span> ticket{items.filter((t) => t.isNew).length === 1 ? "" : "s"} you haven&apos;t opened yet, newest first.
+              </p>
+            ) : null}
             {manual ? (
               <p className="border-b bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
                 {anyReorder
@@ -276,8 +296,8 @@ export function TicketsView({ initialScope = "raised", embedded = false, assigne
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
                     {manual ? <TableHead className="w-[1%] pl-3 whitespace-nowrap">#</TableHead> : null}
                     <TableHead className={manual ? undefined : "pl-4"}>Ticket</TableHead>
-                    <TableHead className="hidden lg:table-cell">Departments</TableHead>
-                    <TableHead className="hidden md:table-cell">{showPerson === "createdBy" ? "Raised by" : "Assignee"}</TableHead>
+                    <TableHead className="hidden md:table-cell">From → To</TableHead>
+                    <TableHead className="hidden xl:table-cell">{showPerson === "createdBy" ? "Raised by" : "Assignee"}</TableHead>
                     <TableHead className="hidden sm:table-cell">Priority</TableHead>
                     <TableHead>{closedView ? "Closed" : "Due"}</TableHead>
                     <TableHead className={showArrows && manual ? undefined : "pr-4"}>Status</TableHead>
@@ -290,7 +310,7 @@ export function TicketsView({ initialScope = "raised", embedded = false, assigne
                     return (
                       <TableRow
                         key={t.id}
-                        className={cn("cursor-pointer", t.reviewStatus === "CHANGES_REQUESTED" && t.status === "IN_PROGRESS" && "bg-orange-50 hover:bg-orange-100/70 dark:bg-orange-950/20", manual && t.queuePosition === 1 && "bg-primary/[0.04]", dragId === t.id && "opacity-40", overId === t.id && dragId !== t.id && "bg-primary/10 shadow-[inset_0_2px_0_0_var(--color-primary)]")}
+                        className={cn("cursor-pointer", t.isNew && "bg-primary/[0.05] shadow-[inset_3px_0_0_0_var(--color-primary)] hover:bg-primary/10", t.reviewStatus === "CHANGES_REQUESTED" && t.status === "IN_PROGRESS" && "bg-orange-50 hover:bg-orange-100/70 dark:bg-orange-950/20", manual && t.queuePosition === 1 && "bg-primary/[0.04]", dragId === t.id && "opacity-40", overId === t.id && dragId !== t.id && "bg-primary/10 shadow-[inset_0_2px_0_0_var(--color-primary)]")}
                         onClick={() => router.push(`/tickets/${t.id}`)}
                         draggable={manual && t.canReorder && !moving}
                         onDragStart={(e) => { setDragId(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); }}
@@ -308,7 +328,15 @@ export function TicketsView({ initialScope = "raised", embedded = false, assigne
                         ) : null}
                         <TableCell className={cn("max-w-[360px]", !manual && "pl-4")}>
                           <Link href={`/tickets/${t.id}`} onClick={(e) => e.stopPropagation()} className="block min-w-0">
-                            <span className="block truncate font-medium hover:text-primary">{t.title}</span>
+                            <span className="flex items-center gap-2">
+                              {t.isNew ? <span className="shrink-0 rounded-full bg-primary px-1.5 py-px text-[10px] font-semibold tracking-wide text-primary-foreground uppercase">New</span> : null}
+                              <span className={cn("truncate hover:text-primary", t.isNew ? "font-semibold" : "font-medium")}>{t.title}</span>
+                              {t.updatedSinceSeen && !t.isNew ? <span className="shrink-0 rounded-full border border-primary/40 px-1.5 text-[10px] font-medium text-primary" title="Changed since you last opened it">Updated</span> : null}
+                            </span>
+                            {/* Who asked, from where, and when: readable at a glance. */}
+                            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                              {scope === "raised" ? <>You raised it <Ago iso={t.createdAt} /></> : <>Raised by <span className="font-medium text-foreground">{t.createdBy?.name ?? "—"}</span>{t.requestingDepartment ? ` · ${t.requestingDepartment.name}` : ""} · <Ago iso={t.createdAt} /></>}
+                            </span>
                             <span className="flex items-center gap-2 text-xs text-muted-foreground">
                               <span className="font-mono">{t.ticketNumber}</span>
                               <span>{t.category}</span>
@@ -321,8 +349,8 @@ export function TicketsView({ initialScope = "raised", embedded = false, assigne
                             </span>
                           </Link>
                         </TableCell>
-                        <TableCell className="hidden lg:table-cell">
-                          <span className="flex items-center gap-1.5 text-sm">
+                        <TableCell className="hidden md:table-cell">
+                          <span className="flex flex-wrap items-center gap-1.5 text-sm">
                             {t.requestingDepartment ? <DepartmentChip name={t.requestingDepartment.name} color={t.requestingDepartment.color} /> : <span className="text-muted-foreground">—</span>}
                             <ArrowRight className="size-3.5 text-muted-foreground" />
                             {t.targetDepartment ? <DepartmentChip name={t.targetDepartment.name} color={t.targetDepartment.color} /> : null}
@@ -330,7 +358,7 @@ export function TicketsView({ initialScope = "raised", embedded = false, assigne
                           </span>
                           {t.project ? <p className="mt-1 max-w-64 truncate text-xs text-muted-foreground">{t.project.name}{t.task ? ` · ${t.task.taskNumber} ${t.task.title}` : ""}</p> : null}
                         </TableCell>
-                        <TableCell className="hidden md:table-cell">
+                        <TableCell className="hidden xl:table-cell">
                           {person ? <span className="flex items-center gap-2"><UserAvatar name={person.name} size="sm" /><span className="max-w-32 truncate text-sm">{person.name}</span></span> : <span className="text-muted-foreground">{showPerson === "assignee" ? "Unassigned" : "—"}</span>}
                         </TableCell>
                         <TableCell className="hidden sm:table-cell"><PriorityBadge priority={t.priority} /></TableCell>
