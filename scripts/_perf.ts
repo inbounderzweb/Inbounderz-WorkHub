@@ -34,7 +34,7 @@ async function main() {
   try {
     await page.goto("http://localhost:3992/login", { waitUntil: "networkidle" });
     await page.fill("#email", "admin.user@example.test"); await page.fill("#password", "Perf#Pass123");
-    await page.click("button[type=submit]"); await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 60000 });
+    await page.click("button[type=submit]"); await page.waitForURL((u: URL) => !u.pathname.startsWith("/login"), { timeout: 60000 });
     const pid = String(projects[0]._id);
     const pages = ["/dashboard", "/projects", "/tasks", "/my-tasks", "/employees", "/departments", "/workload", "/tickets", "/clients", "/pychard", `/pychard/projects/${pid}`, `/projects/${pid}`];
     for (const round of [1, 2]) for (const path of pages) {
