@@ -2,6 +2,7 @@
 
 import { day } from "@/lib/dates";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
 import { format, isPast } from "date-fns";
@@ -44,6 +45,7 @@ import { ProjectMilestones } from "./project-milestones";
 import { DepartmentProgressPanel } from "./department-progress";
 import { ProjectTeam } from "./project-team";
 import { ProjectTimeline } from "./project-timeline";
+import { ProjectCalendar } from "./project-calendar";
 import { ProjectHandover } from "./project-handover";
 import { ProjectClosePanel } from "./project-close";
 import { useCan } from "@/components/providers/user-provider";
@@ -73,6 +75,8 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
 
 export function ProjectDetail({ id }: { id: string }) {
   const { data: p, error, isLoading, mutate } = useSWR<ProjectDetailDTO>(`/api/projects/${id}`, fetcher);
+  // Reminders link straight to the calendar with ?tab=calendar.
+  const startTab = useSearchParams().get("tab") === "calendar" ? "calendar" : "overview";
   const [editOpen, setEditOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
@@ -180,11 +184,12 @@ export function ProjectDetail({ id }: { id: string }) {
         <StatCard label="Overdue" value={pg.overdue} icon={AlarmClock} tone="red" />
       </div>
 
-      <Tabs defaultValue="overview" className="gap-4">
+      <Tabs key={startTab} defaultValue={startTab} className="gap-4">
         <TabsList className="flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="tasks">Tasks ({pg.total})</TabsTrigger>
           {canRaiseTicket ? <TabsTrigger value="tickets">Tickets{tickets ? ` (${tickets.length})` : ""}</TabsTrigger> : null}
+          <TabsTrigger value="calendar">Calendar</TabsTrigger>
           <TabsTrigger value="team">Team ({p.members.length})</TabsTrigger>
           <TabsTrigger value="documents">Documents ({p.documents.length})</TabsTrigger>
           <TabsTrigger value="activity">Activity</TabsTrigger>
@@ -232,6 +237,10 @@ export function ProjectDetail({ id }: { id: string }) {
             </div>
           </TabsContent>
         ) : null}
+
+        <TabsContent value="calendar">
+          <ProjectCalendar projectId={p.id} />
+        </TabsContent>
 
         <TabsContent value="team">
           <ProjectTeam project={p} onChanged={() => mutate()} />
