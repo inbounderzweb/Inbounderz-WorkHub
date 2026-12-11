@@ -33,6 +33,7 @@
     "test:reports": "tsx scripts/test-reports.ts",
     "test:service-types": "tsx scripts/test-service-types.ts",
     "test:phone": "tsx scripts/test-phone.ts",
+    "test:content-calendar": "tsx scripts/test-content-calendar.ts",
     "test:project-tasks": "tsx scripts/test-project-tasks.ts",
     "test:onboarding-transactions": "tsx scripts/test-onboarding-transactions.ts",
     "test:client-migration": "node scripts/test-client-migration.mjs",

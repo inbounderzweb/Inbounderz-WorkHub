@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
 import { format, isPast } from "date-fns";
-import { Archive, FilterX, FolderKanban, Plus, Search, Users } from "lucide-react";
+import { Archive, CalendarDays, FilterX, FolderKanban, Plus, Search, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -145,7 +145,8 @@ export function ProjectsView() {
                   <TableHead className="hidden xl:table-cell">Departments</TableHead>
                   <TableHead className="hidden md:table-cell">Progress</TableHead>
                   <TableHead className="hidden sm:table-cell">Deadline</TableHead>
-                  <TableHead className="pr-4">Status</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="pr-4 text-right">Calendar</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody className={isLoading ? "opacity-60" : undefined}>
@@ -196,11 +197,18 @@ export function ProjectsView() {
                       <TableCell className={cn("hidden text-sm sm:table-cell", late ? "font-medium text-red-600" : "text-muted-foreground")}>
                         {p.endDate ? format(day(p.endDate), "d MMM yyyy") : "—"}
                       </TableCell>
-                      <TableCell className="pr-4">
+                      <TableCell>
                         <div className="flex flex-col items-start gap-1">
                           <ProjectStatusBadge status={p.status} />
                           <PriorityBadge priority={p.priority} />
                         </div>
+                      </TableCell>
+                      <TableCell className="pr-4 text-right">
+                        <Button asChild variant="outline" size="sm" onClick={(e) => e.stopPropagation()}>
+                          <Link href={`/projects/${p.id}?tab=calendar`} aria-label={`Open calendar of ${p.name}`}>
+                            <CalendarDays /> <span className="hidden sm:inline">Calendar</span>
+                          </Link>
+                        </Button>
                       </TableCell>
                     </TableRow>
                   );
