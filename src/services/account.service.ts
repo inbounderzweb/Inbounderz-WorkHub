@@ -57,7 +57,9 @@ export async function changeOwnPassword(user: CurrentUser, currentPassword: stri
  * succeeds from the caller's point of view to avoid account enumeration.
  * Returns the reset URL so the caller can deliver it (email integration point).
  */
-export async function requestPasswordReset(email: string, baseUrl: string): Promise<string | null> {
+export const RESET_MINUTES = RESET_TTL_MINUTES;
+
+export async function requestPasswordReset(email: string, baseUrl: string): Promise<{ url: string; name: string } | null> {
   const user = await User.findOne({ email, status: "ACTIVE" }).select("+passwordResetExpires name email");
   if (!user) return null;
 
@@ -84,7 +86,7 @@ export async function requestPasswordReset(email: string, baseUrl: string): Prom
     entityId: user._id,
     summary: `Password reset requested for ${user.email}`,
   });
-  return `${baseUrl.replace(/\/$/, "")}/reset-password?token=${token}`;
+  return { url: `${baseUrl.replace(/\/$/, "")}/reset-password?token=${token}`, name: user.name };
 }
 
 export async function resetPasswordWithToken(token: string, password: string) {
