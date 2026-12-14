@@ -2,7 +2,7 @@
 import "server-only";
 import type { CurrentUser } from "@/lib/auth/current-user";
 import { hasPermission } from "@/lib/permissions";
-import { Client, Department, DuplicateReview, Notification, PMAssignment, Project, ProjectDepartment, Task, Ticket, User } from "@/models";
+import { AccessRequest, Client, Department, DuplicateReview, Notification, PMAssignment, Project, ProjectDepartment, Task, Ticket, User } from "@/models";
 import { hasModule } from "@/lib/modules";
 import { accessContext, projectVisibilityFilter, taskVisibilityFilter } from "./access";
 import { clientVisibilityFilter } from "./client-access";
@@ -116,10 +116,11 @@ export async function navCounts(user: CurrentUser): Promise<NavCounts> {
   const added = await newRecords(user);
   // A new project that also needs action is one item.
   for (const [id, at] of added.projects) latest(projectChanges, id, at);
-  const [newClients, newEmployees, newDepartments] = await Promise.all([
+  const [newClients, newEmployees, newDepartments, accessWaiting] = await Promise.all([
     countUnseen(user.id, "client", added.clients),
     countUnseen(user.id, "employee", added.employees),
     countUnseen(user.id, "department", added.departments),
+    hasPermission(user, "access:approve") ? AccessRequest.countDocuments({ status: "PENDING" }) : 0,
   ]);
 
   // A ticket counted by several rules is one item. Opening an item removes it until it changes again.
@@ -138,6 +139,7 @@ export async function navCounts(user: CurrentUser): Promise<NavCounts> {
     "/clients": duplicates + handovers + newClients,
     "/employees": newEmployees,
     "/departments": newDepartments,
+    "/access-requests": accessWaiting,
     "/projects": projects,
     "/my-tasks": myTasks,
     "/tasks": verify,
