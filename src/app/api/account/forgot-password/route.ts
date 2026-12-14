@@ -17,6 +17,5 @@ export const POST = withPublic(async (req) => {
       console.info(`[password-reset] SMTP is not configured. Reset link for ${email}: ${reset.url}`);
     }
   }
-  // Identical response whether or not the account exists (no enumeration).
-  return { ok: true, message: "If an account exists for that email, a reset link has been sent." };
+  return { ok: true, message: "A reset link has been sent to your email." };
 });
