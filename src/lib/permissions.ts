@@ -19,6 +19,7 @@ export const PERMISSIONS = {
   "employee:status": "Activate / deactivate employees",
   "employee:assign-role": "Assign or change roles",
   "employee:reset-password": "Reset employee passwords",
+  "access:approve": "Approve or reject people who sign in with Google and are not yet employees",
   // Departments
   "department:read": "View departments",
   "department:read-all": "See every department, not only your own",
@@ -74,6 +75,7 @@ export const ROLE_PERMISSIONS: Record<RoleKey, Permission[]> = {
   PROJECT_MANAGER: [
     "employee:read",
     "employee:create",
+    "access:approve",
     "department:read",
     "department:read-all",
     "project:read",
