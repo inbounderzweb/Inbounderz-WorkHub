@@ -31,3 +31,4 @@ export { ServiceTypeOption } from "./ServiceTypeOption";
 export { UserPermissionOverride } from "./UserPermissionOverride";
 export { CostRate } from "./CostRate";
 export { ContentItem } from "./ContentItem";
+export { AccessRequest } from "./AccessRequest";

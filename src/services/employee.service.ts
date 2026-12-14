@@ -124,7 +124,7 @@ async function createsReportingCycle(employeeId: string, managerId: string): Pro
   return false;
 }
 
-async function generateEmployeeId(): Promise<string> {
+export async function generateEmployeeId(): Promise<string> {
   for (let i = 0; i < 20; i++) {
     const seq = await nextSequence("employeeId");
     const candidate = `IBZ-${String(seq).padStart(4, "0")}`;
