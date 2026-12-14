@@ -1,4 +1,5 @@
 import "server-only";
+import { getRoleByKey } from "@/lib/roles";
 import type { Types } from "mongoose";
 import type { z } from "zod";
 import { utcDayRange } from "@/lib/dates";
@@ -25,7 +26,7 @@ import type {
   updateTaskSchema,
   workApprovalSchema,
 } from "@/lib/validations/task";
-import { Department, Milestone, nextSequence, Project, ProjectMember, Task, TaskActivity, TaskComment, User } from "@/models";
+import { Department, Milestone, nextSequence, Project, ProjectDepartment, ProjectMember, Task, TaskActivity, TaskComment, User } from "@/models";
 import type { TASK_ACTIVITY_ACTIONS } from "@/models/TaskActivity";
 
 type ActivityAction = (typeof TASK_ACTIVITY_ACTIONS)[number];
@@ -46,6 +47,10 @@ import {
 import { listAttachments } from "./attachment.service";
 import { DEPT_REF_FIELDS, iso, isOverdue, toDepartmentRef, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { refreshProjectProgress } from "./progress.service";
+import type { EditTimeEntryInput } from "@/lib/validations/time-entry";
+import { addTimeEntry, applyTimeEdit, findTimeEntry, toTimeLogDTO, HIDE_TIME_EDITS } from "./time-entry";
+import { stageForTask, stageName, stagesOfProject } from "./stage-core";
+import { markSeen } from "./seen.service";
 import { oid, type Filter } from "./scope";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -71,7 +76,7 @@ const TIMER_STATUSES = ["BACKLOG", "TODO", "ON_HOLD", "IN_PROGRESS", "CHANGES_RE
 type TaskDoc = NonNullable<Awaited<ReturnType<typeof Task.findById>>>;
 
 async function loadTaskForUser(user: CurrentUser, id: string) {
-  if (!hasPermission(user.role, "task:read")) throw forbidden();
+  if (!hasPermission(user, "task:read")) throw forbidden();
   const ctx = await accessContext(user);
   const task = await Task.findById(id);
   if (!task || !canViewTask(ctx, task)) throw notFound("Task not found");
@@ -196,6 +201,25 @@ async function resolveOwner(projectId: Types.ObjectId, userId: string, departmen
   return user;
 }
 
+/**
+ * Collaborator rule: anyone already on the project team. When the person adding them assigns work for
+ * the task's department (`staffDepartment`), that department's own people can be added too and are
+ * allocated to the project, the same way an owner is.
+ */
+async function resolveCollaborator(projectId: Types.ObjectId, userId: string, staffDepartment: string | null, actorId: string) {
+  if (staffDepartment && !(await ProjectMember.exists({ project: projectId, user: oid(userId), isActive: true }))) {
+    const [user, dept] = await Promise.all([
+      User.findById(userId).select("status department").lean(),
+      Department.findById(staffDepartment).select("head").lean(),
+    ]);
+    if (user?.status === "ACTIVE" && (s(user.department) === staffDepartment || s(dept?.head) === userId)) {
+      await resolveOwner(projectId, userId, staffDepartment, actorId);
+      return;
+    }
+  }
+  await assertProjectMember(projectId, userId, null, "Collaborator");
+}
+
 async function validateDependencies(projectId: Types.ObjectId, deps: string[], selfId?: string) {
   if (!deps.length) return;
   if (selfId && deps.includes(selfId)) throw unprocessable("A task can't depend on itself", { dependencies: "Invalid dependency" });
@@ -224,7 +248,7 @@ async function validateMilestone(projectId: Types.ObjectId, milestone: string | 
   }
 }
 
-async function generateTaskNumber(): Promise<string> {
+export async function generateTaskNumber(): Promise<string> {
   for (let i = 0; i < 20; i++) {
     const n = `TSK-${String(await nextSequence("taskNumber")).padStart(5, "0")}`;
     if (!(await Task.exists({ taskNumber: n }))) return n;
@@ -237,6 +261,13 @@ async function activity(task: { _id: Types.ObjectId; project?: Types.ObjectId | 
 }
 
 /** People who should review a task, per its approval mode. */
+/** The project-level Department Head for the task's department, when the Project Manager named one. */
+async function projectHeadFor(task: any): Promise<string[]> {
+  if (!task.project || !task.department) return [];
+  const row: any = await ProjectDepartment.findOne({ project: task.project, department: task.department }).select("head").lean();
+  return row?.head ? [s(row.head)] : [];
+}
+
 async function reviewersFor(task: any): Promise<string[]> {
   const project = task.project ? await Project.findById(task.project).select("manager").lean() : null;
   const managers = await ProjectMember.find({ project: task.project, projectRole: "MANAGER", isActive: true }).select("user").lean();
@@ -244,13 +275,13 @@ async function reviewersFor(task: any): Promise<string[]> {
   if (task.approvalMode === "PROJECT_MANAGER") return pm.filter((x) => x !== s(task.owner));
   const dept = task.department ? await Department.findById(task.department).select("head teamLeaders").lean() : null;
   const leads = uniq([s(dept?.head), ...(dept?.teamLeaders ?? []).map(String)].filter(Boolean)).filter((x) => x !== s(task.owner));
-  return uniq([...leads, ...pm]).filter((x) => x !== s(task.owner));
+  return uniq([...(await projectHeadFor(task)), ...leads, ...pm]).filter((x) => x !== s(task.owner));
 }
 
 async function supervisorsFor(task: any): Promise<string[]> {
   const project = task.project ? await Project.findById(task.project).select("manager").lean() : null;
   const dept = task.department ? await Department.findById(task.department).select("head teamLeaders").lean() : null;
-  return uniq([s(project?.manager), s(dept?.head), ...(dept?.teamLeaders ?? []).map(String)].filter(Boolean));
+  return uniq([s(project?.manager), s(dept?.head), ...(await projectHeadFor(task)), ...(dept?.teamLeaders ?? []).map(String)].filter(Boolean));
 }
 
 /* ------------------------------------------------------------------ */
@@ -266,6 +297,7 @@ function toListItem(t: any, ctx: AccessContext, extras: { subtasks: Map<string, 
     workApprovalStatus: (t.workApproval?.status ?? "NOT_REQUIRED") as WorkApprovalStatus,
     id: t._id.toString(),
     taskNumber: t.taskNumber,
+    stage: t.stage ?? null,
     title: t.title,
     status: t.status as TaskStatus,
     priority: t.priority as TaskPriority,
@@ -321,8 +353,30 @@ async function listExtras(rows: any[]) {
 /* Queries                                                             */
 /* ------------------------------------------------------------------ */
 
+let lastTaskSweep = 0;
+/**
+ * "Due within 24 hours" reminder to the owner and the department's leads, once per task. There is no scheduler,
+ * so it runs opportunistically (at most every 10 minutes) when tasks are listed.
+ */
+export async function sweepTaskDeadlines(): Promise<void> {
+  if (Date.now() - lastTaskSweep < 10 * 60_000) return;
+  lastTaskSweep = Date.now();
+  try {
+    const soon = await Task.find({ dueSoonNotified: { $ne: true }, status: { $nin: CLOSED_TASK_STATUSES }, owner: { $ne: null }, dueDate: { $gte: new Date(), $lte: new Date(Date.now() + 86_400_000) } }).limit(200).lean();
+    for (const t of soon) {
+      const claim = await Task.updateOne({ _id: t._id, dueSoonNotified: { $ne: true } }, { $set: { dueSoonNotified: true } });
+      if (!claim.modifiedCount) continue;
+      const dept: any = t.department ? await Department.findById(t.department).select("head").lean() : null;
+      await notify({ recipients: [t.owner, dept?.head, ...(await projectHeadFor(t))], type: "TASK", actionable: true, title: "Task due within 24 hours", message: `${t.taskNumber} · ${t.title}`, link: `/tasks/${t._id}`, entityType: "Task", entityId: t._id });
+    }
+  } catch (err) {
+    console.error("[tasks] deadline sweep failed", err);
+  }
+}
+
 export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Paginated<TaskListItemDTO>> {
-  if (!hasPermission(user.role, "task:read")) throw forbidden();
+  void sweepTaskDeadlines();
+  if (!hasPermission(user, "task:read")) throw forbidden();
   const ctx = await accessContext(user);
   const self = oid(user.id);
   const and: Filter[] = [
@@ -379,6 +433,7 @@ export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Pa
 
 export async function getTask(user: CurrentUser, id: string): Promise<TaskDetailDTO> {
   const { ctx, task, project } = await loadTaskForUser(user, id);
+  markSeen(user.id, "task", task._id);
   const t: any = await Task.findById(task._id)
     .populate("project", "name code isArchived")
     .populate("department", DEPT_REF_FIELDS)
@@ -395,6 +450,8 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
     .populate("blocker.reportedBy", USER_REF_FIELDS)
     .populate("timer.by", USER_REF_FIELDS)
     .populate("timeLog.user", USER_REF_FIELDS)
+    .populate("timeLog.editedBy", USER_REF_FIELDS)
+    .populate("timeLog.addedBy", USER_REF_FIELDS)
     .populate("checklist.doneBy", USER_REF_FIELDS)
     .lean();
 
@@ -404,7 +461,7 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
     Task.find({ parentTask: task._id }).select("taskNumber title status owner dueDate").populate("owner", USER_REF_FIELDS).sort({ createdAt: 1 }).lean(),
     Task.find({ dependencies: task._id }).select("taskNumber title status").lean(),
     TaskComment.find({ task: task._id, isDeleted: false }).sort({ createdAt: 1 }).populate("author", USER_REF_FIELDS).lean(),
-    TaskActivity.find({ task: task._id }).sort({ createdAt: -1 }).limit(100).populate("actor", USER_REF_FIELDS).lean(),
+    TaskActivity.find({ task: task._id, ...HIDE_TIME_EDITS }).sort({ createdAt: -1 }).limit(100).populate("actor", USER_REF_FIELDS).lean(),
     listAttachments(user, "Task", task._id, r.manage),
   ]);
   const unresolved = (t.dependencies ?? []).filter((d: any) => !CLOSED_TASK_STATUSES.includes(d.status)).length;
@@ -412,9 +469,11 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
   const base = toListItem(t, ctx, extras);
   if (!writable) base.allowedStatuses = [];
   const workers = r.manage || r.owner || r.collaborator;
-  const creationDepts = project && writable && hasPermission(user.role, "task:manage") ? taskCreationDepartments(ctx, project) : [];
+  const creationDepts = project && writable && hasPermission(user, "task:create") ? taskCreationDepartments(ctx, project) : [];
 
+  const stageLabel = t.stage && t.project?._id ? stageName(await stagesOfProject(t.project._id), t.stage) : null;
   return {
+    stageName: stageLabel,
     ...base,
     workApproval: {
       requestedBy: toUserRef(t.workApproval?.requestedBy), requestedAt: iso(t.workApproval?.requestedAt),
@@ -443,15 +502,8 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
       by: toUserRef(t.timer?.by),
       totalSeconds: t.timer?.totalSeconds ?? 0,
       serverNow: new Date().toISOString(),
-      log: (t.timeLog ?? []).slice(-50).reverse().map((l: any) => ({
-        id: l._id.toString(),
-        user: toUserRef(l.user),
-        startedAt: iso(l.startedAt)!,
-        endedAt: iso(l.endedAt)!,
-        seconds: l.seconds ?? 0,
-        pauseReason: l.pauseReason ?? "",
-        endKind: (l.endKind ?? "PAUSED") as "PAUSED" | "AUTO",
-      })),
+      log: (t.timeLog ?? []).slice(-50).reverse().map((l: any) => toTimeLogDTO(l, mayEditTime(ctx, t, l))),
+      canAdd: !project?.isArchived && !workApprovalPending(t) && mayAddTime(ctx, r, t),
     },
     checklistItems: (t.checklist ?? []).map((c: any) => ({
       id: c._id.toString(),
@@ -493,7 +545,7 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
     can: {
       edit: r.reassign && writable,
       reassign: r.reassign && writable,
-      requestWorkApproval: writable && r.reassign && !canManageProject(ctx, task.project) && ["BACKLOG", "TODO"].includes(task.status) && task.workApproval?.status !== "PENDING",
+      requestWorkApproval: writable && r.reassign && !canManageProject(ctx, task.project) && ["BACKLOG", "TODO"].includes(task.status) && task.workApproval?.status !== "PENDING" && !(await authorisedByManager(task)),
       reviewWorkRequest: writable && canManageProject(ctx, task.project) && task.workApproval?.status === "PENDING" && (ctx.isAdmin || s(task.workApproval?.requestedBy) !== user.id),
       review: writable && reviewAvailable(workflowContext(task, r)),
       comment: writable && (workers || canViewTask(ctx, task)),
@@ -516,7 +568,8 @@ export async function getTask(user: CurrentUser, id: string): Promise<TaskDetail
 /* ------------------------------------------------------------------ */
 
 export async function createTask(user: CurrentUser, input: CreateInput): Promise<{ id: string; taskNumber: string; workApprovalStatus: WorkApprovalStatus }> {
-  if (!hasPermission(user.role, "task:manage")) throw forbidden();
+  // New tasks come from the Project Manager; everyone else works on the tasks they were given and raises tickets.
+  if (!hasPermission(user, "task:create")) throw forbidden("Only a Project Manager can create tasks. Raise a ticket if you need something.");
   const ctx = await accessContext(user);
 
   // 1. Project: visible, writable, not closed.
@@ -550,7 +603,7 @@ export async function createTask(user: CurrentUser, input: CreateInput): Promise
   if (requestApproval && input.description.trim().length < 3) throw unprocessable("Describe the work for the Project Manager", { description: "A work description is required" });
   const owner = ownerId ? await resolveOwner(project._id, ownerId, input.department, user.id) : null;
   const collaborators = uniq(input.collaborators).filter((c) => c !== ownerId);
-  for (const c of collaborators) await assertProjectMember(project._id, c, null, "Collaborator");
+  for (const c of collaborators) await resolveCollaborator(project._id, c, ownDepartment ? input.department : null, user.id);
 
   // 5. Parent, dependencies, milestone.
   let parent: any = null;
@@ -562,6 +615,7 @@ export async function createTask(user: CurrentUser, input: CreateInput): Promise
   }
   await validateDependencies(project._id, uniq(input.dependencies));
   await validateMilestone(project._id, input.milestone);
+  const staged = await stageForTask(project._id, input.department, input.stage);
 
   const task = await Task.create({
     taskNumber: await generateTaskNumber(),
@@ -569,6 +623,8 @@ export async function createTask(user: CurrentUser, input: CreateInput): Promise
     description: input.description,
     project: project._id,
     department: oid(input.department),
+    stage: staged.stage,
+    stageSource: staged.stageSource,
     parentTask: parent?._id ?? null,
     milestone: input.milestone ? oid(input.milestone) : null,
     status: input.status,
@@ -600,6 +656,7 @@ export async function createTask(user: CurrentUser, input: CreateInput): Promise
       recipients: [owner._id],
       actorId: user.id,
       type: "TASK",
+      actionable: true,
       title: "New task assigned to you",
       message: `${task.taskNumber} · ${task.title} (${project.name})`,
       link: `/tasks/${task._id}`,
@@ -642,8 +699,8 @@ export async function updateTask(user: CurrentUser, id: string, input: UpdateInp
   const touched = (Object.keys(input) as (keyof UpdateInput)[]).filter((k) => input[k] !== undefined);
   if (input.actualHours !== undefined) assertWorkApproved(task);
   if (!r.manage && !r.reassign) {
-    const disallowed = touched.filter((k) => k !== "actualHours");
-    if (disallowed.length || !r.owner) throw forbidden("You can only log hours on this task");
+    const disallowed = touched.filter((k) => k !== "actualHours" && k !== "stage");
+    if (disallowed.length || !r.owner) throw forbidden("You can only log hours and change the stage on this task");
   }
 
   const update: Record<string, unknown> = {};
@@ -675,6 +732,19 @@ export async function updateTask(user: CurrentUser, id: string, input: UpdateInp
     update.actualHours = input.actualHours;
     messages.push({ action: "HOURS_LOGGED", message: `Actual hours set to ${input.actualHours ?? 0}`, from: task.actualHours, to: input.actualHours });
   }
+  if (input.stage !== undefined && (input.stage || null) !== (task.stage ?? null)) {
+    if (!task.project) throw unprocessable("Only project tasks have workflow stages", { stage: "Not a project task" });
+    const staged = await stageForTask(task.project, s(task.department), input.stage || null);
+    update.stage = staged.stage;
+    update.stageSource = staged.stageSource;
+    const stages = await stagesOfProject(task.project);
+    messages.push({
+      action: "UPDATED",
+      message: staged.stage ? `Moved to stage ${stageName(stages, staged.stage) ?? staged.stage}` : "Removed from its workflow stage",
+      from: stageName(stages, task.stage) ?? task.stage ?? null,
+      to: stageName(stages, staged.stage) ?? staged.stage,
+    });
+  }
   if (input.milestone !== undefined) {
     await validateMilestone(task.project!, input.milestone);
     update.milestone = input.milestone ? oid(input.milestone) : null;
@@ -686,7 +756,10 @@ export async function updateTask(user: CurrentUser, id: string, input: UpdateInp
     const current = (task.collaborators ?? []).map(String);
     addedCollaborators = next.filter((c) => !current.includes(c));
     const removed = current.filter((c) => !next.includes(c));
-    for (const c of addedCollaborators) await assertProjectMember(task.project!, c, null, "Collaborator");
+    const department = s(task.department);
+    const assignsDepartment =
+      !!project && !!department && (canManageProject(ctx, project._id) || taskCreationDepartments(ctx, project).includes(department));
+    for (const c of addedCollaborators) await resolveCollaborator(task.project!, c, assignsDepartment ? department : null, user.id);
     if (addedCollaborators.length || removed.length) {
       update.collaborators = next.map(oid);
       const names = await User.find({ _id: { $in: [...addedCollaborators, ...removed].map(oid) } }).select("name").lean();
@@ -732,7 +805,7 @@ export async function assignTask(user: CurrentUser, id: string, input: z.output<
   const { ctx, task, project } = await loadTaskForUser(user, id);
   if (expectedUpdatedAt && task.updatedAt.getTime() !== expectedUpdatedAt.getTime()) throw conflict("This request changed. Review the latest version before approving.");
   assertWritable(project);
-  if (!hasPermission(user.role, "task:manage") || !roles(ctx, task).reassign || !project) throw forbidden("Only the task creator, project manager or department leaders can assign this task");
+  if (!hasPermission(user, "task:manage") || !roles(ctx, task).reassign || !project) throw forbidden("Only the task creator, project manager or department leaders can assign this task");
   if (CLOSED_TASK_STATUSES.includes(task.status as TaskStatus)) throw unprocessable("Reopen the task before reassigning it");
   const managesProject = canManageProject(ctx, task.project);
   if (!managesProject && !taskCreationDepartments(ctx, project).includes(input.department)) throw forbidden("You can only assign work within your department on this project");
@@ -781,6 +854,7 @@ export async function assignTask(user: CurrentUser, id: string, input: z.output<
     recipients: [newOwner._id],
     actorId: user.id,
     type: "TASK",
+    actionable: true,
     title: "Task assigned to you",
     message: `${task.taskNumber} · ${task.title} (${project.name})`,
     link: `/tasks/${task._id}`,
@@ -802,15 +876,31 @@ export async function assignTask(user: CurrentUser, id: string, input: z.output<
 }
 
 /** Review of the proposed work and assignment before execution, separate from completion review. */
+/**
+ * Whether a Project Manager (or Super Admin) has already authorised the work: they created or assigned the task,
+ * or approved a request for it. Asking them again would only block work they handed out. If they asked for
+ * changes, it has to be requested again.
+ */
+async function authorisedByManager(task: any): Promise<boolean> {
+  const state = task.workApproval?.status;
+  if (state === "APPROVED") return true;
+  if (state === "PENDING" || state === "CHANGES_REQUESTED") return false;
+  const people = [task.createdBy, task.assignedBy].filter(Boolean).map((u: any) => u._id ?? u);
+  if (!people.length) return false;
+  const managers = await Promise.all([getRoleByKey("PROJECT_MANAGER"), getRoleByKey("SUPER_ADMIN")]);
+  return !!(await User.exists({ _id: { $in: people }, role: { $in: managers.map((r) => oid(r.id)) } }));
+}
+
 export async function workApprovalAction(user: CurrentUser, id: string, input: z.output<typeof workApprovalSchema>): Promise<void> {
   const { ctx, task, project } = await loadTaskForUser(user, id);
   assertWritable(project);
-  if (!project || !hasPermission(user.role, "task:manage")) throw forbidden();
+  if (!project || !hasPermission(user, "task:manage")) throw forbidden();
   const manager = canManageProject(ctx, task.project);
   if (input.action === "REQUEST") {
     if (manager || !roles(ctx, task).reassign) throw forbidden("Only the work requester or department leaders can request approval");
     if (!["BACKLOG", "TODO"].includes(task.status) || task.timer?.running) throw unprocessable("Request approval before work starts");
     if (task.workApproval?.status === "PENDING") throw conflict("This request is already awaiting Project Manager approval");
+    if (await authorisedByManager(task)) throw conflict("The Project Manager already assigned this work. You can start it now.");
     if (task.description.trim().length < 3) throw unprocessable("Add a work description before requesting approval");
     const result = await Task.updateOne({ _id: task._id, updatedAt: task.updatedAt }, { $set: {
       assignedBy: null, workApproval: { status: "PENDING", requestedBy: oid(user.id), requestedAt: new Date(), reviewedBy: null, reviewedAt: null, comment: input.comment },
@@ -901,6 +991,11 @@ export async function changeTaskStatus(user: CurrentUser, id: string, status: Ta
       entityId: task._id,
     });
   }
+  // The Project Manager follows every status change on their project's tasks (informational).
+  if (status !== "IN_REVIEW") {
+    await notify({ recipients: await projectManagersFor(task.project!), actorId: user.id, type: "TASK", title: `Task moved to ${humanize(status)}`, message: `${task.taskNumber} · ${task.title}`, link: `/tasks/${task._id}`, entityType: "Task", entityId: task._id });
+  }
+  if (status === "COMPLETED") await (await import("./work-plan.service")).onTaskCompleted(task._id, user.id);
   await refreshProjectProgress(task.project);
 }
 
@@ -933,6 +1028,9 @@ export async function reviewTask(user: CurrentUser, id: string, decision: "APPRO
     );
     if (comment) await TaskComment.create({ task: task._id, author: oid(user.id), body: comment, kind: "REVIEW" });
     await activity(task, user.id, "APPROVED", `Approved and completed${comment ? `: ${comment}` : ""}`, "IN_REVIEW", "COMPLETED");
+    // Verified: the Project Manager and the department head follow it, and a finished work plan is announced once.
+    await notify({ recipients: await supervisorsFor(task), actorId: user.id, type: "REVIEW", title: "Task verified", message: `${task.taskNumber} · ${task.title} was verified.`, link: `/tasks/${task._id}`, entityType: "Task", entityId: task._id });
+    await (await import("./work-plan.service")).onTaskCompleted(task._id, user.id);
     await notify({
       recipients: [task.owner, ...(task.collaborators ?? [])],
       actorId: user.id,
@@ -1026,6 +1124,40 @@ async function stopTimer(task: any, actorId: string, kind: "PAUSED" | "AUTO", re
   task.timer.running = false;
   task.timer.totalSeconds = total;
   return true;
+}
+
+/** Whoever created the task, and Super Admin: any entry, at any time. */
+const controlsTime = (ctx: AccessContext, task: any) => ctx.isAdmin || String(task.createdBy?._id ?? task.createdBy) === ctx.user.id;
+
+/** Plus the person who tracked the time, for their own entries. Closing the task doesn't end this. */
+function mayEditTime(ctx: AccessContext, task: any, entry: any): boolean {
+  return controlsTime(ctx, task) || String(entry.user?._id ?? entry.user) === ctx.user.id;
+}
+
+/** Hand-added time is credited to the owner, so there has to be one. */
+function mayAddTime(ctx: AccessContext, r: ReturnType<typeof roles>, task: any): boolean {
+  return !!task.owner && (r.owner || controlsTime(ctx, task));
+}
+
+const saveActualHours = (taskId: unknown, totalSeconds: number) =>
+  Task.updateOne({ _id: taskId }, { $set: { actualHours: Math.round((totalSeconds / 3600) * 100) / 100 } });
+
+export async function editTaskTime(user: CurrentUser, id: string, input: EditTimeEntryInput): Promise<void> {
+  const { ctx, task, project } = await loadTaskForUser(user, id);
+  assertWritable(project);
+  if (!input.entryId) {
+    assertWorkApproved(task);
+    if (!mayAddTime(ctx, roles(ctx, task), task)) throw forbidden("You can't add time to this task");
+    const added = await addTimeEntry(Task, task._id, task.owner, input, user.id);
+    await saveActualHours(task._id, added.totalSeconds);
+    await activity(task, user.id, "UPDATED", input.reason ? `Added time: ${input.reason}` : "Added time", null, `${added.seconds} s`);
+    return;
+  }
+  const entry = findTimeEntry(task, input.entryId);
+  if (!mayEditTime(ctx, task, entry)) throw forbidden("You can't change this time entry");
+  const { seconds, totalSeconds } = await applyTimeEdit(Task, task._id, entry, input, user.id);
+  await saveActualHours(task._id, totalSeconds);
+  await activity(task, user.id, "UPDATED", input.reason ? `Changed a time entry: ${input.reason}` : "Changed a time entry", `${entry.seconds} s`, `${seconds} s`);
 }
 
 export async function setTimer(user: CurrentUser, id: string, action: "START" | "PAUSE", reason: string): Promise<void> {

@@ -20,6 +20,9 @@ import { api } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import { cn } from "@/lib/utils";
 import type { DepartmentDTO } from "@/types/dto";
+import { MODULE_KEYS } from "@/lib/modules";
+import { JobRolesInput } from "./job-roles-input";
+import { ModuleAccessInput } from "./module-access-input";
 
 export const DEPARTMENT_COLORS = ["#16a34a", "#0891b2", "#2563eb", "#9333ea", "#db2777", "#ea580c", "#ca8a04", "#475569"];
 
@@ -28,11 +31,13 @@ function defaults(d?: DepartmentDTO): CreateDepartmentInput {
     name: d?.name ?? "",
     code: d?.code ?? "",
     description: d?.description ?? "",
+    jobRoles: d?.jobRoles ?? [],
     head: d?.head?.id ?? "",
     teamLeaders: d?.teamLeaders.map((t) => t.id) ?? [],
     projectManagers: d?.projectManagers?.map((t) => t.id) ?? [],
     status: d?.status ?? "ACTIVE",
     color: d?.color ?? DEPARTMENT_COLORS[0],
+    modules: d?.modules ?? [...MODULE_KEYS],
   };
 }
 
@@ -119,6 +124,22 @@ export function DepartmentFormDialog({
               )}
             />
           </FormRow>
+          <FormRow label="Job roles" htmlFor="d-job-role" error={e.jobRoles?.message ?? e.jobRoles?.find?.((r) => r?.message)?.message} description="Offered in the Job role dropdown for employees in this department." className="sm:col-span-2">
+            <Controller
+              control={control}
+              name="jobRoles"
+              render={({ field }) => <JobRolesInput id="d-job-role" value={field.value ?? []} onChange={field.onChange} />}
+            />
+          </FormRow>
+          {me.role === "SUPER_ADMIN" ? (
+            <FormRow label="Module access" htmlFor="d-modules" error={e.modules?.message} description="Employees in this department only see the modules ticked here. Super Admins always see everything; My Profile is always available." className="sm:col-span-2">
+              <Controller
+                control={control}
+                name="modules"
+                render={({ field }) => <ModuleAccessInput id="d-modules" value={field.value ?? []} onChange={field.onChange} invalid={!!e.modules} />}
+              />
+            </FormRow>
+          ) : null}
           <FormRow label="Department head" htmlFor="d-head" error={e.head?.message} description="Only users with the Department Head role are listed." className="sm:col-span-2">
             <Controller
               control={control}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { signOut } from "next-auth/react";
 import { useSWRConfig } from "swr";
@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { PhoneInput } from "@/components/shared/phone-input";
+import { phoneSchema } from "@/lib/validations/common";
 import { FormRow } from "@/components/shared/form-row";
 import { PasswordInput } from "@/components/shared/password-input";
 import { useCurrentUser } from "@/components/providers/user-provider";
@@ -23,11 +25,7 @@ import { EmployeeProfile } from "./employee-profile";
 
 const contactSchema = z.object({
   name: z.string().trim().min(2, "Name is too short").max(120),
-  phone: z
-    .string()
-    .trim()
-    .max(30)
-    .refine((v) => v === "" || /^[+()\-\s\d]{6,30}$/.test(v), "Enter a valid phone number"),
+  phone: phoneSchema,
 });
 type ContactValues = z.input<typeof contactSchema>;
 type PasswordValues = z.input<typeof changePasswordSchema>;
@@ -36,7 +34,7 @@ function EditContactDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   const me = useCurrentUser();
   const router = useRouter();
   const { mutate } = useSWRConfig();
-  const { register, handleSubmit, formState, reset, setError } = useForm<ContactValues>({
+  const { register, handleSubmit, formState, reset, setError, control } = useForm<ContactValues>({
     resolver: zodResolver(contactSchema),
     defaultValues: { name: me.name, phone: "" },
   });
@@ -72,7 +70,7 @@ function EditContactDialog({ open, onOpenChange }: { open: boolean; onOpenChange
             <Input id="c-name" {...register("name")} />
           </FormRow>
           <FormRow label="Phone" htmlFor="c-phone" error={formState.errors.phone?.message}>
-            <Input id="c-phone" type="tel" {...register("phone")} />
+            <Controller control={control} name="phone" render={({ field }) => <PhoneInput id="c-phone" value={field.value} onChange={field.onChange} onBlur={field.onBlur} invalid={!!formState.errors.phone} />} />
           </FormRow>
         </form>
         <DialogFooter>

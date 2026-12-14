@@ -4,6 +4,9 @@ import { formatDay } from "@/lib/dates";
 
 import Link from "next/link";
 import { useState } from "react";
+import { useCan } from "@/components/providers/user-provider";
+import { TicketFormDialog } from "@/components/tickets/ticket-form-dialog";
+import { useWorkTickets, WorkTicketList } from "@/components/tickets/work-tickets";
 import useSWR from "swr";
 import { format, formatDistanceToNow } from "date-fns";
 import {
@@ -13,6 +16,7 @@ import {
   CheckCircle2,
   Clock,
   GitBranch,
+  Ticket,
   Link2,
   ListChecks,
   MessageSquare,
@@ -73,6 +77,9 @@ const dateFmt = (d: string | null) => (d ? format(new Date(d), "d MMM yyyy") : "
 export function TaskDetail({ id }: { id: string }) {
   const { data: t, error, isLoading, mutate } = useSWR<TaskDetailDTO>(`/api/tasks/${id}`, fetcher);
   const [statusTarget, setStatusTarget] = useState<TaskStatus | null>(null);
+  const [ticketOpen, setTicketOpen] = useState(false);
+  const canRaiseTicket = useCan("ticket:create");
+  const { data: tickets, mutate: mutateTickets } = useWorkTickets({ task: id }, canRaiseTicket);
   const [review, setReview] = useState<"APPROVE" | "REQUEST_CHANGES" | null>(null);
   const [workAction, setWorkAction] = useState<"REQUEST" | "REQUEST_CHANGES" | null>(null);
   const [blockerOpen, setBlockerOpen] = useState(false);
@@ -142,6 +149,7 @@ export function TaskDetail({ id }: { id: string }) {
             </div>
           </div>
           <div className="flex flex-wrap gap-2 lg:justify-end">
+            {canRaiseTicket && !["COMPLETED", "CANCELLED"].includes(t.status) ? <Button variant="outline" onClick={() => setTicketOpen(true)}><Ticket /> Raise ticket</Button> : null}
             {t.can.requestWorkApproval ? <Button onClick={() => setWorkAction("REQUEST")}><ShieldCheck /> Request Project Manager approval</Button> : null}
             {t.can.reviewWorkRequest ? <>
               <Button disabled={busy === "work-approve"} onClick={() => t.owner ? act("work-approve", () => api(`/api/tasks/${t.id}/work-approval`, { method: "POST", body: { action: "APPROVE" } }), "Work approved and assigned") : setReassignOpen(true)}><CheckCircle2 /> {t.owner ? "Approve work request" : "Approve and assign"}</Button>
@@ -291,6 +299,12 @@ export function TaskDetail({ id }: { id: string }) {
             ) : null}
           </Panel>
 
+          {canRaiseTicket ? (
+            <Panel title="Tickets" description={tickets?.length ? `${tickets.length} raised on this task` : "Issues and small changes for this task"}>
+              <WorkTicketList tickets={tickets} />
+            </Panel>
+          ) : null}
+
           {t.dependencies.length || t.dependents.length ? (
             <Panel title="Dependencies">
               <div className="grid gap-4 p-4 sm:grid-cols-2">
@@ -366,6 +380,7 @@ export function TaskDetail({ id }: { id: string }) {
         <div className="space-y-6">
           <Panel title="Details" bodyClassName="divide-y">
             <Row label={t.workApprovalStatus === "PENDING" || t.workApprovalStatus === "CHANGES_REQUESTED" ? "Proposed owner" : "Owner"}>{t.owner ? <Person name={t.owner.name} /> : "—"}</Row>
+            {t.project ? <Row label="Stage">{t.stageName ?? <span className="text-muted-foreground">No stage</span>}</Row> : null}
             <Row label="Department">
               {t.department ? <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full" style={{ backgroundColor: t.department.color }} />{t.department.name}</span> : "—"}
             </Row>
@@ -436,6 +451,7 @@ export function TaskDetail({ id }: { id: string }) {
         </div>
       </div>
 
+      <TicketFormDialog open={ticketOpen} onOpenChange={setTicketOpen} initialTask={{ id: t.id, label: `${t.taskNumber} · ${t.title}` }} onSaved={() => mutateTickets()} />
       <StatusDialog task={t} status={statusTarget} onOpenChange={(o) => !o && setStatusTarget(null)} onDone={() => mutate()} />
       <ReviewDialog taskId={t.id} decision={review} onOpenChange={(o) => !o && setReview(null)} onDone={() => mutate()} />
       <WorkApprovalDialog taskId={t.id} action={workAction} onOpenChange={(o) => !o && setWorkAction(null)} onDone={() => mutate()} />

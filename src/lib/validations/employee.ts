@@ -1,18 +1,13 @@
 import { z } from "zod";
 import { ROLE_KEYS, USER_STATUSES } from "@/lib/constants";
-import { optionalDateString, optionalObjectId, passwordSchema } from "./common";
+import { optionalDateString, optionalObjectId, passwordSchema, phoneSchema } from "./common";
 
-const phoneRegex = /^[+()\-\s\d]{6,30}$/;
 
 /** Field definitions without defaults, so partial (PATCH) parsing never injects values. */
 const employeeFields = {
   name: z.string().trim().min(2, "Name is too short").max(120),
   email: z.email("Enter a valid email").trim().toLowerCase().max(254),
-  phone: z
-    .string()
-    .trim()
-    .max(30)
-    .refine((v) => v === "" || phoneRegex.test(v), "Enter a valid phone number"),
+  phone: phoneSchema,
   employeeId: z
     .string()
     .trim()

@@ -2,6 +2,26 @@ import { Schema, type InferSchemaType, type Types } from "mongoose";
 import { REVIEW_STATUSES, TASK_PRIORITIES, TICKET_STATUSES } from "@/lib/constants";
 import { defineModel } from "./_helpers";
 
+const wholeNumber = { validator: Number.isInteger, message: "Must be a whole number" };
+
+/**
+ * One requested output ("2 Videos"). Embedded: it belongs to exactly one ticket, the list is
+ * bounded, and it must change atomically with the ticket's status. The subdocument `_id` is the
+ * stable reference other records (tasks) can point at. Status is derived, see lib/deliverables.ts.
+ */
+const DeliverableSchema = new Schema(
+  {
+    type: { type: String, required: true, trim: true, maxlength: 60 },
+    quantity: { type: Number, required: true, min: 1, max: 1000, validate: wholeNumber },
+    specifications: { type: String, trim: true, default: "", maxlength: 2000 },
+    /** Reported by the assignee. Never above `quantity`. */
+    completedQuantity: { type: Number, min: 0, default: 0, validate: wholeNumber },
+    /** Confirmed by the reviewer. Never above `completedQuantity`. */
+    verifiedQuantity: { type: Number, min: 0, default: 0, validate: wholeNumber },
+  },
+  { _id: true }
+);
+
 const TimeLogSchema = new Schema(
   {
     user: { type: Schema.Types.ObjectId, ref: "User", required: true },
@@ -10,6 +30,13 @@ const TimeLogSchema = new Schema(
     seconds: { type: Number, min: 0, required: true },
     pauseReason: { type: String, trim: true, default: "", maxlength: 500 },
     endKind: { type: String, enum: ["PAUSED", "AUTO"], default: "PAUSED" },
+    /** Set when someone corrects the times afterwards; `originalSeconds` keeps what the timer recorded. */
+    editedAt: { type: Date, default: null },
+    editedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    editReason: { type: String, trim: true, default: "", maxlength: 500 },
+    originalSeconds: { type: Number, min: 0, default: null },
+    /** Typed in by hand rather than recorded by the timer. */
+    addedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { _id: true }
 );
@@ -46,6 +73,12 @@ const TicketSchema = new Schema(
     priority: { type: String, enum: TASK_PRIORITIES, default: "MEDIUM" },
     status: { type: String, enum: TICKET_STATUSES, default: "PENDING_APPROVAL" },
 
+    /** Optional work context: the project this ticket belongs to and the task it sits under. */
+    project: { type: Schema.Types.ObjectId, ref: "Project", default: null },
+    task: { type: Schema.Types.ObjectId, ref: "Task", default: null },
+    /** True when `task` was created from this ticket because the requester picked a project but no task. */
+    taskAutoCreated: { type: Boolean, default: false },
+
     requestingDepartment: { type: Schema.Types.ObjectId, ref: "Department", default: null },
     targetDepartment: { type: Schema.Types.ObjectId, ref: "Department", required: true },
     /** Other departments that also work on / support this ticket (e.g. Graphic Design). */
@@ -57,6 +90,8 @@ const TicketSchema = new Schema(
     /** Hint for the Project Manager only. Never assigns or notifies anyone. */
     suggestedEmployee: { type: Schema.Types.ObjectId, ref: "User", default: null },
     referenceLinks: [{ type: String, trim: true, maxlength: 500 }],
+    /** Requested outputs with quantities. Empty on older tickets, which keep working as before. */
+    deliverables: { type: [DeliverableSchema], default: [] },
     dueDate: { type: Date, default: null },
 
     // Triage (Project Manager)
@@ -87,6 +122,10 @@ const TicketSchema = new Schema(
      * ("assignedTo"). Null = legacy ticket: the requester reviews the deliverable.
      */
     assignedReviewer: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    /** Extra reviewers the Project Manager added. The ticket closes only when the primary reviewer and every one of these approved. */
+    coReviewers: { type: [Schema.Types.ObjectId], ref: "User", default: [] },
+    /** Reviewers who approved in the current review round; cleared on changes requested or resubmission. */
+    reviewApprovals: { type: [Schema.Types.ObjectId], ref: "User", default: [] },
     reviewStatus: { type: String, enum: REVIEW_STATUSES, default: "NONE" },
     /** Who decided the latest review (`reviewedBy` above is the triaging Project Manager). */
     reviewDecidedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
@@ -126,6 +165,10 @@ TicketSchema.index({ additionalDepartments: 1, status: 1 });
 TicketSchema.index({ assignedReviewer: 1, reviewStatus: 1 });
 TicketSchema.index({ reviewStatus: 1, submittedAt: 1 });
 TicketSchema.index({ projectManager: 1, status: 1 });
+TicketSchema.index({ project: 1 });
+TicketSchema.index({ task: 1 });
+// Pychard live updates: "has any ticket changed since …".
+TicketSchema.index({ updatedAt: -1 });
 TicketSchema.index({ requestingDepartment: 1, status: 1 });
 TicketSchema.index({ status: 1, dueDate: 1 });
 

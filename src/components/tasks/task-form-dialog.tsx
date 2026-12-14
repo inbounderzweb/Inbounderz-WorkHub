@@ -24,6 +24,7 @@ import { APPROVAL_MODE_LABELS, APPROVAL_MODES, TASK_PRIORITIES, humanize } from 
 import { api } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import { cn } from "@/lib/utils";
+import { assignableStages, suggestStage } from "@/lib/stages";
 import type { TaskDetailDTO, TeamMemberOptionDTO } from "@/types/dto";
 
 const NONE = "__none";
@@ -110,6 +111,8 @@ function defaults(task?: TaskDetailDTO, preset?: { projectId?: string; departmen
     dueDate: task?.dueDate?.slice(0, 10) ?? "",
     estimatedHours: task?.estimatedHours ?? null,
     milestone: task?.milestone?.id ?? "",
+    // "" = no stage. Undefined until a department is picked, so the server's suggestion applies.
+    stage: task ? task.stage ?? "" : undefined,
     dependencies: task?.dependencies.map((d) => d.id) ?? [],
     checklist: [],
     approvalRequired: task?.approvalRequired ?? true,
@@ -153,8 +156,8 @@ export function TaskFormDialog({
     }
   }, [open, task, projectId, departmentId, parent?.id, reset]);
 
-  const [project, department, owner, requestProjectApproval, approvalRequired] = useWatch({
-    control, name: ["project", "department", "owner", "requestProjectApproval", "approvalRequired"],
+  const [project, department, owner, requestProjectApproval, approvalRequired, stage] = useWatch({
+    control, name: ["project", "department", "owner", "requestProjectApproval", "approvalRequired", "stage"],
   });
 
   const { data: projects, isLoading: projectsLoading } = useProjectOptions(open && !isEdit);
@@ -178,10 +181,19 @@ export function TaskFormDialog({
   const otherDepartment = !!department && !ownDepartment;
   const addsDepartment = !!department && allowAnyDepartment && !!(selectedProject ?? detail) && !projectDeptIds.has(department);
   const sendsWorkRequest = !isEdit && !!detail && !detail.can.manageTeam && (requestProjectApproval || !owner || otherDepartment);
-  const collaboratorOptions = (fullTeam ?? []).filter((m) => m.id !== (owner || task?.owner?.id)).map(toPicker);
+  // The project team, plus the department's own people when you assign work for that department.
+  const collaboratorPool = new Map([...(ownDepartment ? deptTeam ?? [] : []), ...(fullTeam ?? [])].map((m) => [m.id, m]));
+  const collaboratorOptions = [...collaboratorPool.values()]
+    .filter((m) => m.id !== (owner || task?.owner?.id))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(toPicker);
   const dependencyOptions = (projectTasks?.items ?? [])
     .filter((t) => t.id !== task?.id && t.id !== parent?.id)
     .map((t) => ({ id: t.id, taskNumber: t.taskNumber, title: t.title }));
+
+  const stageOptions = assignableStages(detail?.stages ?? []);
+  // A task that sits in a stage that was switched off since keeps it until someone moves it.
+  const currentStage = isEdit && task.stage && !stageOptions.some((s) => s.key === task.stage) ? task.stage : null;
 
   // Default the approval mode to the project's setting.
   useEffect(() => {
@@ -201,6 +213,8 @@ export function TaskFormDialog({
       dependencies: values.dependencies,
       approvalRequired: values.approvalRequired,
       approvalMode: values.approvalMode,
+      // Only sent once chosen (or pre-filled from the department); otherwise the server suggests one.
+      ...(values.stage !== undefined && detail ? { stage: values.stage || null } : {}),
     };
     try {
       if (isEdit) {
@@ -285,6 +299,7 @@ export function TaskFormDialog({
                       field.onChange(v);
                       setValue("owner", "");
                       setValue("collaborators", []);
+                      if (!isEdit && detail) setValue("stage", suggestStage(detail.stages, v) ?? "");
                     }}
                     disabled={!project}
                   >
@@ -330,6 +345,22 @@ export function TaskFormDialog({
               </FormRow>
           </>
 
+          {project && detail ? (
+            <FormRow label="Workflow stage" htmlFor="t-stage" error={e.stage?.message} className="sm:col-span-2"
+              description={department && !isEdit && stage && stage === suggestStage(detail.stages, department) ? "Suggested for this department. Change it if the work belongs elsewhere." : "Where this work sits in the project's lifecycle (Pychard 3D)."}>
+              <Controller control={control} name="stage" render={({ field }) => (
+                <Select value={field.value || NONE} onValueChange={(v) => field.onChange(v === NONE ? "" : v)}>
+                  <SelectTrigger id="t-stage" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>No stage</SelectItem>
+                    {stageOptions.map((s) => <SelectItem key={s.key} value={s.key}>{s.name}</SelectItem>)}
+                    {currentStage ? <SelectItem value={currentStage}>{currentStage} (switched off)</SelectItem> : null}
+                  </SelectContent>
+                </Select>
+              )} />
+            </FormRow>
+          ) : null}
+
           {parent ? (
             <div className="rounded-lg border bg-muted/40 px-3 py-2 text-sm sm:col-span-2">
               Subtask of <span className="font-mono text-xs">{parent.taskNumber}</span> · {parent.title}
@@ -353,7 +384,7 @@ export function TaskFormDialog({
             )} />
           ) : null}
 
-          <FormRow label="Collaborators" htmlFor="t-collab" error={e.collaborators?.message} description="Optional, from the project team." className="sm:col-span-2">
+          <FormRow label="Collaborators" htmlFor="t-collab" error={e.collaborators?.message} description={department && ownDepartment ? "Optional. Add anyone from this department or the project team." : "Optional, from the project team."} className="sm:col-span-2">
             <Controller control={control} name="collaborators" render={({ field }) => (
               <EmployeePicker id="t-collab" multiple options={collaboratorOptions} value={field.value ?? []} onChange={field.onChange} disabled={!project} placeholder="Add collaborators" />
             )} />

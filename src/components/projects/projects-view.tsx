@@ -6,11 +6,12 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
 import { format, isPast } from "date-fns";
-import { Archive, FilterX, FolderKanban, Plus, Search, Users } from "lucide-react";
+import { Archive, CalendarDays, FilterX, FolderKanban, Plus, Search, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/shared/page-header";
 import { DataPagination } from "@/components/shared/data-pagination";
@@ -22,18 +23,21 @@ import { useCan } from "@/components/providers/user-provider";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useDepartmentOptions } from "@/hooks/use-options";
 import { fetcher, qs } from "@/lib/http";
-import { PROJECT_STATUSES, TASK_PRIORITIES, humanize } from "@/lib/constants";
+import { PROJECT_STATUSES, TASK_PRIORITIES, humanize, projectStatusLabel } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { Paginated, ProjectDTO } from "@/types/dto";
 import { ProjectFormDialog } from "./project-form-dialog";
 
 const ALL = "__all";
+// The list opens on everything still running; closed projects are one toggle away.
+const OPEN = "OPEN";
+const CLOSED = "COMPLETED";
 
 export function ProjectsView() {
   const router = useRouter();
   const canCreate = useCan("project:manage");
   const [q, setQ] = useState("");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<string>(OPEN);
   const [priority, setPriority] = useState("");
   const [department, setDepartment] = useState("");
   const [archived, setArchived] = useState("");
@@ -49,13 +53,13 @@ export function ProjectsView() {
     { keepPreviousData: true }
   );
   const { data: departments } = useDepartmentOptions();
-  const filtersActive = !!(q || status || priority || department || archived);
+  const filtersActive = !!(q || status !== OPEN || priority || department || archived);
   const set = (fn: (v: string) => void) => (v: string) => {
     fn(v === ALL ? "" : v);
     setPage(1);
   };
   const reset = () => {
-    setQ(""); setStatus(""); setPriority(""); setDepartment(""); setArchived(""); setPage(1);
+    setQ(""); setStatus(OPEN); setPriority(""); setDepartment(""); setArchived(""); setPage(1);
   };
 
   return (
@@ -76,10 +80,15 @@ export function ProjectsView() {
             <Select value={status || ALL} onValueChange={set(setStatus)}>
               <SelectTrigger className="w-full sm:w-36" aria-label="Status"><SelectValue /></SelectTrigger>
               <SelectContent>
+                <SelectItem value={OPEN}>Open projects</SelectItem>
                 <SelectItem value={ALL}>All status</SelectItem>
-                {PROJECT_STATUSES.map((s) => <SelectItem key={s} value={s}>{humanize(s)}</SelectItem>)}
+                {PROJECT_STATUSES.map((s) => <SelectItem key={s} value={s}>{projectStatusLabel(s)}</SelectItem>)}
               </SelectContent>
             </Select>
+            <label className="flex h-9 items-center gap-2 rounded-lg border px-3 text-sm whitespace-nowrap">
+              <Switch checked={status === CLOSED} onCheckedChange={(on) => { setStatus(on ? CLOSED : OPEN); setPage(1); }} />
+              Closed projects
+            </label>
             <Select value={priority || ALL} onValueChange={set(setPriority)}>
               <SelectTrigger className="w-full sm:w-36" aria-label="Priority"><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -122,8 +131,8 @@ export function ProjectsView() {
         ) : !data?.items.length ? (
           <EmptyState
             icon={FolderKanban}
-            title={filtersActive ? "No projects match your filters" : "No projects yet"}
-            description={filtersActive ? "Try adjusting the filters." : canCreate ? "Create a project, choose departments and allocate your team." : "Projects you are allocated to will appear here."}
+            title={filtersActive ? "No projects match your filters" : "No open projects"}
+            description={filtersActive ? "Try adjusting the filters." : canCreate ? "Create a project, or turn on Closed projects to see finished ones." : "Projects you are part of appear here. Turn on Closed projects to see finished ones."}
             action={filtersActive ? <Button variant="outline" size="sm" onClick={reset}>Clear filters</Button> : canCreate ? <Button size="sm" onClick={() => setCreateOpen(true)}><Plus /> New project</Button> : null}
           />
         ) : (
@@ -136,7 +145,8 @@ export function ProjectsView() {
                   <TableHead className="hidden xl:table-cell">Departments</TableHead>
                   <TableHead className="hidden md:table-cell">Progress</TableHead>
                   <TableHead className="hidden sm:table-cell">Deadline</TableHead>
-                  <TableHead className="pr-4">Status</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="pr-4 text-right">Calendar</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody className={isLoading ? "opacity-60" : undefined}>
@@ -187,11 +197,18 @@ export function ProjectsView() {
                       <TableCell className={cn("hidden text-sm sm:table-cell", late ? "font-medium text-red-600" : "text-muted-foreground")}>
                         {p.endDate ? format(day(p.endDate), "d MMM yyyy") : "—"}
                       </TableCell>
-                      <TableCell className="pr-4">
+                      <TableCell>
                         <div className="flex flex-col items-start gap-1">
                           <ProjectStatusBadge status={p.status} />
                           <PriorityBadge priority={p.priority} />
                         </div>
+                      </TableCell>
+                      <TableCell className="pr-4 text-right">
+                        <Button asChild variant="outline" size="sm" onClick={(e) => e.stopPropagation()}>
+                          <Link href={`/projects/${p.id}?tab=calendar`} aria-label={`Open calendar of ${p.name}`}>
+                            <CalendarDays /> <span className="hidden sm:inline">Calendar</span>
+                          </Link>
+                        </Button>
                       </TableCell>
                     </TableRow>
                   );

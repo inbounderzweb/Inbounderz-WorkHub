@@ -13,6 +13,8 @@ const NotificationSchema = new Schema(
     link: { type: String, default: "" },
     entityType: { type: String, default: "" },
     entityId: { type: Schema.Types.ObjectId, default: null },
+    /** True when the recipient has something to do (a task to start, a request to verify). False = informational. */
+    actionable: { type: Boolean, default: false },
     isRead: { type: Boolean, default: false },
     readAt: { type: Date, default: null },
   },

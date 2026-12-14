@@ -13,9 +13,21 @@ import {
   type Availability,
   type TicketStatus,
 } from "@/lib/constants";
-import { Department, nextSequence, Ticket, TicketActivity, User } from "@/models";
-import { canReviewDeliverable, isReviewOverdue, reviewAlreadyStarted, reviewRoutedTo, reviewerProblem } from "@/lib/ticket-review";
-import type { Paginated, ReviewerOptionDTO, ReviewQueueRowDTO, TeamWorkloadDTO, TicketActivityDTO, TicketDetailDTO, TicketDTO, TicketSummaryDTO, WorkloadRowDTO } from "@/types/dto";
+import { Department, nextSequence, Ticket, TicketActivity, User, SeenItem } from "@/models";
+import { canReviewDeliverable, pendingReviewers, requiredReviewers, isReviewOverdue, reviewAlreadyStarted, reviewRoutedTo, reviewerProblem } from "@/lib/ticket-review";
+import {
+  applyProgress,
+  applyVerification,
+  deliverableStatus,
+  deliverableSummary,
+  describeDeliverableChanges,
+  mergeDeliverables,
+  progressText,
+  unfinishedDeliverables,
+  verifyAll,
+  type DeliverableRecord,
+} from "@/lib/deliverables";
+import type { DeliverableDTO, Paginated, ReviewerOptionDTO, ReviewQueueRowDTO, TeamWorkloadDTO, TicketActivityDTO, TicketDetailDTO, TicketDTO, TicketSummaryDTO, WorkloadRowDTO } from "@/types/dto";
 import type {
   createTicketSchema,
   reviewQueueQuerySchema,
@@ -25,10 +37,14 @@ import type {
 } from "@/lib/validations/ticket";
 import { listAttachments } from "./attachment.service";
 import { accumulateLoads, finalizeLoad, loadSettings, periodCapacity } from "./workload.service";
+import { cancelAutoTicketTask, ensureTicketTask, resolveWorkLink } from "./ticket-task.service";
 import { appendToQueue, ensureRanked, queuePositions, reorderAuthority } from "./ticket-queue.service";
 import { iso, toDepartmentRef, toUserRef, DEPT_REF_FIELDS, USER_REF_FIELDS } from "./mappers";
+import type { EditTimeEntryInput } from "@/lib/validations/time-entry";
+import { addTimeEntry, applyTimeEdit, findTimeEntry, toTimeLogDTO, HIDE_TIME_EDITS } from "./time-entry";
+import { markSeen } from "./seen.service";
 import { oid, type Filter } from "./scope";
-import { headedTicketDepartmentIds, ticketCan, ticketDepartments, ticketRights, ticketTriageFilter, triageDepartmentIds, triageRecipients } from "./ticket-access";
+import { headedTicketDepartmentIds, ticketCan, ticketDepartments, ticketRights, ticketTriageFilter, triageDepartmentIds, triageRecipients, type TicketRights } from "./ticket-access";
 import { hasPermission } from "@/lib/permissions";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -55,8 +71,20 @@ async function log(
   t: { _id: any; ticketNumber: string },
   actorId: string,
   action: string,
-  extra: { fromStatus?: string | null; toStatus?: string | null; from?: unknown; to?: unknown; message?: string } = {}
+  extra: {
+    fromStatus?: string | null;
+    toStatus?: string | null;
+    from?: unknown;
+    to?: unknown;
+    message?: string;
+    /** Extra field-level before/after values for the audit trail. */
+    changes?: Record<string, { from: unknown; to: unknown }>;
+  } = {}
 ) {
+  const changes = {
+    ...(extra.fromStatus || extra.toStatus ? { status: { from: extra.fromStatus ?? null, to: extra.toStatus ?? null } } : {}),
+    ...(extra.changes ?? {}),
+  };
   await TicketActivity.create({
     ticket: t._id,
     actor: oid(actorId),
@@ -73,8 +101,42 @@ async function log(
     entityType: "Ticket",
     entityId: t._id,
     summary: `${t.ticketNumber}: ${action.toLowerCase().replaceAll("_", " ")}${extra.message ? ` – ${extra.message.slice(0, 120)}` : ""}`,
-    changes: extra.fromStatus || extra.toStatus ? { status: { from: extra.fromStatus ?? null, to: extra.toStatus ?? null } } : null,
+    changes: Object.keys(changes).length ? changes : null,
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Deliverables (rules in lib/deliverables.ts)                         */
+/* ------------------------------------------------------------------ */
+
+const recordsOf = (t: any): DeliverableRecord[] =>
+  (t.deliverables ?? []).map((d: any) => ({
+    id: s(d._id),
+    type: d.type,
+    quantity: d.quantity,
+    specifications: d.specifications ?? "",
+    completedQuantity: d.completedQuantity ?? 0,
+    verifiedQuantity: d.verifiedQuantity ?? 0,
+  }));
+
+/** Back to the stored shape. Existing rows keep their `_id`; mongoose assigns one to new rows. */
+const toStored = (list: DeliverableRecord[]) =>
+  list.map(({ id, ...rest }) => (id ? { _id: oid(id), ...rest } : rest));
+
+const toDeliverableDTO = (d: DeliverableRecord): DeliverableDTO => ({ ...d, id: d.id!, status: deliverableStatus(d) });
+
+/** Compact "Videos 2, Banner 1" form for the audit trail's before/after values. */
+const deliverablesSnapshot = (list: DeliverableRecord[]) => list.map((d) => `${d.type} ${d.quantity}`).join(", ") || "none";
+
+function assertDeliverables(errors: Record<string, string>) {
+  const keys = Object.keys(errors);
+  if (keys.length) throw unprocessable(errors[keys[0]], errors);
+}
+
+/** Work can't go to review, or be approved, while a requested quantity hasn't been reached. */
+function assertDeliverablesDone(ticket: any, what: string) {
+  const open = unfinishedDeliverables(recordsOf(ticket));
+  if (open.length) throw unprocessable(`${what}: ${open.map(progressText).join(", ")}`);
 }
 
 /**
@@ -200,7 +262,7 @@ export async function getWorkload(user: CurrentUser, departmentId: string, ticke
     (dept.projectManagers ?? []).some((p) => p.toString() === user.id);
   let suggested: string | null = null;
   if (ticketId) {
-    const t = await Ticket.findById(ticketId).select("status createdBy assignee suggestedEmployee targetDepartment additionalDepartments requestingDepartment projectManager assignedReviewer").lean();
+    const t = await Ticket.findById(ticketId).select("status createdBy assignee suggestedEmployee targetDepartment additionalDepartments requestingDepartment projectManager assignedReviewer coReviewers reviewApprovals").lean();
     if (t && ticketDepartments(t).includes(departmentId)) {
       const rights = await ticketRights(user, t);
       if (rights.triager && t.status !== "DRAFT") allowed = true;
@@ -296,6 +358,31 @@ async function planReviewer(ticket: any, requested: string | null | undefined, a
   };
 }
 
+type CoPlan = { set: Record<string, unknown>; added: string[] };
+
+/** Validates the extra reviewers (active, not the assignee, not the main reviewer) and resets approvals for the new panel. */
+async function planCoReviewers(ticket: any, requested: string[] | undefined, primaryId: string, assigneeId: unknown): Promise<CoPlan | null> {
+  if (requested === undefined) return null;
+  const ids = [...new Set(requested)].filter((id) => id !== primaryId);
+  for (const id of ids) await resolveReviewer(ticket, id, assigneeId);
+  const before = new Set((ticket.coReviewers ?? []).map(s));
+  return { set: { coReviewers: ids.map(oid), reviewApprovals: [] }, added: ids.filter((id) => !before.has(id)) };
+}
+
+async function announceCo(ticket: any, co: CoPlan | null, actorId: string, reviewPending: boolean) {
+  if (!co?.added.length) return;
+  await notify({
+    recipients: co.added,
+    actorId,
+    type: "TICKET",
+    title: "You were assigned as reviewer",
+    message: `${ticket.ticketNumber} · ${ticket.title}${reviewPending ? " (work is waiting for your review)" : ""}`,
+    link: link(ticket._id),
+    entityType: "Ticket",
+    entityId: ticket._id,
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Review queue                                                        */
 /* ------------------------------------------------------------------ */
@@ -310,8 +397,8 @@ export async function listReviews(user: CurrentUser, query: ReviewQueueQuery): P
   const admin = user.role === "SUPER_ADMIN";
   const and: Filter[] = [{ reviewStatus: { $in: ["PENDING", "CHANGES_REQUESTED", "APPROVED"] } }, { status: { $ne: "DRAFT" } }];
   if (!admin) {
-    const visible: Filter[] = [{ assignedReviewer: me }, { assignedReviewer: null, createdBy: me }];
-    if (hasPermission(user.role, "ticket:manage")) visible.push(await ticketTriageFilter(user));
+    const visible: Filter[] = [{ assignedReviewer: me }, { coReviewers: me }, { assignedReviewer: null, createdBy: me }];
+    if (hasPermission(user, "ticket:manage")) visible.push(await ticketTriageFilter(user));
     and.push({ $or: visible });
   }
   if (query.filter === "pending") and.push({ reviewStatus: "PENDING" });
@@ -367,7 +454,10 @@ const POPULATE = (q: any) =>
     .populate("additionalDepartments", DEPT_REF_FIELDS)
     .populate("createdBy", USER_REF_FIELDS)
     .populate("projectManager", USER_REF_FIELDS)
+    .populate("project", "name code")
+    .populate("task", "taskNumber title")
     .populate("assignedReviewer", USER_REF_FIELDS)
+    .populate("coReviewers", USER_REF_FIELDS)
     .populate("assignee", USER_REF_FIELDS);
 
 function toDTO(t: any): TicketDTO {
@@ -383,7 +473,11 @@ function toDTO(t: any): TicketDTO {
     additionalDepartments: (t.additionalDepartments ?? []).map(toDepartmentRef).filter(Boolean) as TicketDTO["additionalDepartments"],
     createdBy: toUserRef(t.createdBy),
     projectManager: toUserRef(t.projectManager),
+    project: t.project?._id ? { id: t.project._id.toString(), code: t.project.code, name: t.project.name } : null,
+    task: t.task?._id ? { id: t.task._id.toString(), taskNumber: t.task.taskNumber, title: t.task.title, autoCreated: !!t.taskAutoCreated } : null,
     assignedReviewer: toUserRef(t.assignedReviewer),
+    coReviewers: (t.coReviewers ?? []).map(toUserRef).filter(Boolean) as NonNullable<ReturnType<typeof toUserRef>>[],
+    reviewApprovals: (t.reviewApprovals ?? []).map((x: any) => (x._id ?? x).toString()),
     reviewStatus: (t.reviewStatus ?? "NONE") as TicketDTO["reviewStatus"],
     assignee: toUserRef(t.assignee),
     queuePosition: null,
@@ -392,6 +486,7 @@ function toDTO(t: any): TicketDTO {
     dueDate: iso(t.dueDate),
     expectedCompletion: iso(t.expectedCompletion),
     isOverdue: isOverdue(t),
+    deliverableSummary: t.deliverables?.length ? deliverableSummary(recordsOf(t)) : null,
     createdAt: iso(t.createdAt)!,
     updatedAt: iso(t.updatedAt)!,
   };
@@ -405,8 +500,33 @@ async function load(user: CurrentUser, id: string) {
   return { ticket, rights, can: ticketCan(rights, ticket) };
 }
 
+/** Whoever raised the ticket and Super Admin: any entry. The person who tracked it: their own. At any time. */
+function mayEditTime(rights: TicketRights, entry: any, userId: string): boolean {
+  return rights.admin || rights.requester || String(entry.user?._id ?? entry.user) === userId;
+}
+
+/** Hand-added time is credited to the assignee, so there has to be one. */
+function mayAddTime(rights: TicketRights, ticket: any): boolean {
+  return !!ticket.assignee && (rights.admin || rights.requester || rights.assignee);
+}
+
+export async function editTicketTime(user: CurrentUser, id: string, input: EditTimeEntryInput): Promise<void> {
+  const { ticket, rights } = await load(user, id);
+  if (!input.entryId) {
+    if (!mayAddTime(rights, ticket)) throw forbidden("You can't add time to this ticket");
+    const added = await addTimeEntry(Ticket, ticket._id, ticket.assignee, input, user.id);
+    await log(ticket, user.id, "UPDATED", { message: input.reason ? `Added time: ${input.reason}` : "Added time", to: `${added.seconds} s` });
+    return;
+  }
+  const entry = findTimeEntry(ticket, input.entryId);
+  if (!mayEditTime(rights, entry, user.id)) throw forbidden("You can't change this time entry");
+  const { seconds } = await applyTimeEdit(Ticket, ticket._id, entry, input, user.id);
+  await log(ticket, user.id, "UPDATED", { message: input.reason ? `Changed a time entry: ${input.reason}` : "Changed a time entry", from: `${entry.seconds} s`, to: `${seconds} s` });
+}
+
 export async function getTicket(user: CurrentUser, id: string): Promise<TicketDetailDTO> {
   const { ticket, rights, can } = await load(user, id);
+  markSeen(user.id, "ticket", ticket._id);
   const t: any = await POPULATE(Ticket.findById(ticket._id))
     .populate("suggestedEmployee", USER_REF_FIELDS)
     .populate("approvedBy", USER_REF_FIELDS)
@@ -418,9 +538,11 @@ export async function getTicket(user: CurrentUser, id: string): Promise<TicketDe
     .populate("reviewHistory.changedBy", USER_REF_FIELDS)
     .populate("timer.by", USER_REF_FIELDS)
     .populate("timeLog.user", USER_REF_FIELDS)
+    .populate("timeLog.editedBy", USER_REF_FIELDS)
+    .populate("timeLog.addedBy", USER_REF_FIELDS)
     .lean();
   const [activity, attachments] = await Promise.all([
-    TicketActivity.find({ ticket: ticket._id }).sort({ createdAt: 1 }).populate("actor", USER_REF_FIELDS).lean(),
+    TicketActivity.find({ ticket: ticket._id, ...HIDE_TIME_EDITS }).sort({ createdAt: 1 }).populate("actor", USER_REF_FIELDS).lean(),
     listAttachments(user, "Ticket", ticket._id, rights.triager),
   ]);
   // The assignee only ever sees the work itself, never the requester's staffing hint.
@@ -429,6 +551,7 @@ export async function getTicket(user: CurrentUser, id: string): Promise<TicketDe
     ...toDTO(t),
     description: t.description ?? "",
     referenceLinks: t.referenceLinks ?? [],
+    deliverables: recordsOf(t).map(toDeliverableDTO),
     suggestedEmployee: showSuggestion ? toUserRef(t.suggestedEmployee) : null,
     approvedBy: toUserRef(t.approvedBy),
     approvedAt: iso(t.approvedAt),
@@ -469,15 +592,8 @@ export async function getTicket(user: CurrentUser, id: string): Promise<TicketDe
       by: toUserRef(t.timer?.by),
       totalSeconds: t.timer?.totalSeconds ?? 0,
       serverNow: new Date().toISOString(),
-      log: [...(t.timeLog ?? [])].reverse().map((l: any) => ({
-        id: l._id.toString(),
-        user: toUserRef(l.user),
-        startedAt: iso(l.startedAt)!,
-        endedAt: iso(l.endedAt)!,
-        seconds: l.seconds ?? 0,
-        pauseReason: l.pauseReason ?? "",
-        endKind: l.endKind ?? "PAUSED",
-      })),
+      log: [...(t.timeLog ?? [])].reverse().map((l: any) => toTimeLogDTO(l, mayEditTime(rights, l, user.id))),
+      canAdd: mayAddTime(rights, t),
     },
     activity: activity.map(
       (a: any): TicketActivityDTO => ({
@@ -540,8 +656,11 @@ export async function createTicket(user: CurrentUser, input: CreateInput): Promi
   if (input.projectManager) await assertTicketManager(input.projectManager, user.id);
   if (input.suggestedEmployee) await assertSuggestion(input.suggestedEmployee, input.targetDepartment);
 
+  const work = await resolveWorkLink(user, input.project, input.task);
   const status: TicketStatus = input.draft ? "DRAFT" : "PENDING_APPROVAL";
   const ticket = await Ticket.create({
+    project: work.project ? oid(work.project) : null,
+    task: work.task ? oid(work.task) : null,
     ticketNumber: `TKT-${String(await nextSequence("ticketNumber")).padStart(5, "0")}`,
     title: input.title,
     description: input.description,
@@ -555,10 +674,12 @@ export async function createTicket(user: CurrentUser, input: CreateInput): Promi
     projectManager: input.projectManager ? oid(input.projectManager) : null,
     suggestedEmployee: input.suggestedEmployee ? oid(input.suggestedEmployee) : null,
     referenceLinks: input.referenceLinks,
+    deliverables: toStored(mergeDeliverables([], input.deliverables.map((d) => ({ ...d, id: null }))).next),
     dueDate: toDueDate(input.dueDate),
   });
   await log(ticket, user.id, "CREATED", { toStatus: status, message: input.draft ? "Saved as draft" : `Raised to ${target.name}` });
   if (!input.draft) {
+    await ensureTicketTask(ticket, user);
     await announceSubmission(ticket, user);
     await announceInvolvement(ticket, extra, user);
   }
@@ -611,6 +732,21 @@ export async function updateTicket(user: CurrentUser, id: string, input: UpdateI
     if (input[f] !== undefined) set[f] = input[f];
   }
   if (input.dueDate !== undefined) set.dueDate = toDueDate(input.dueDate);
+  // Before approval the requester shapes the request freely; ids keep existing rows stable.
+  let deliverableChanges: string[] = [];
+  if (input.deliverables !== undefined) {
+    const current = recordsOf(ticket);
+    const { next, errors } = mergeDeliverables(current, input.deliverables);
+    assertDeliverables(errors);
+    deliverableChanges = describeDeliverableChanges(current, next);
+    if (deliverableChanges.length) set.deliverables = toStored(next);
+  }
+  if (input.project !== undefined || input.task !== undefined) {
+    if (ticket.task && ticket.taskAutoCreated) throw unprocessable("A task was already created from this ticket, so its project can't change", { project: "Locked" });
+    const work = await resolveWorkLink(user, input.project === undefined ? s(ticket.project) : input.project, input.task === undefined ? (input.project !== undefined ? null : s(ticket.task)) : input.task);
+    set.project = work.project ? oid(work.project) : null;
+    set.task = work.task ? oid(work.task) : null;
+  }
   const managerChanged = input.projectManager !== undefined && s(input.projectManager) !== s(ticket.projectManager);
   if (managerChanged) {
     if (!can.changeProjectManager) throw unprocessable("The Project Manager cannot be changed in this ticket's current state", { projectManager: "Ticket is no longer editable" });
@@ -643,7 +779,10 @@ export async function updateTicket(user: CurrentUser, id: string, input: UpdateI
   }
   if (!Object.keys(set).length) return;
   const updated = await move(ticket, [ticket.status as TicketStatus], set);
-  await log(ticket, user.id, "UPDATED", { message: `Changed ${Object.keys(set).join(", ")}` });
+  const changedFields = Object.keys(set).filter((k) => k !== "deliverables");
+  await log(ticket, user.id, "UPDATED", {
+    message: [changedFields.length ? `Changed ${changedFields.join(", ")}` : "", ...deliverableChanges].filter(Boolean).join("\n"),
+  });
   if (managerChanged && ticket.status !== "DRAFT") await announceSubmission(updated, user);
   await announceInvolvement(updated, addedDepartments, user);
 }
@@ -690,6 +829,7 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       need(can.submit);
       await move(ticket, ["DRAFT"], { status: "PENDING_APPROVAL" });
       await log(base, user.id, "SUBMITTED", { fromStatus: from, toStatus: "PENDING_APPROVAL" });
+      await ensureTicketTask(ticket, user);
       await announceSubmission(ticket, user);
       return;
     }
@@ -722,6 +862,7 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       need(can.triage);
       await move(ticket, ["PENDING_APPROVAL", "UNDER_REVIEW"], { status: "REJECTED", decisionReason: input.message, reviewedBy: oid(user.id) });
       await log(base, user.id, "REJECTED", { fromStatus: from, toStatus: "REJECTED", message: input.message });
+      await cancelAutoTicketTask(ticket, user, "was rejected");
       await note({ recipients: [ticket.createdBy], title: "Ticket rejected", message: `${ticket.ticketNumber}: ${input.message}` });
       return;
     }
@@ -730,9 +871,11 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       need(can.approve);
       const assignee = input.assignee ? await resolveAssignee(ticketDepartments(ticket), input.assignee, input.overrideCapacity) : null;
       const plan = await planReviewer(ticket, input.reviewer, assignee?.id ?? ticket.assignee, user.id, "Initial assignment");
+      const co = await planCoReviewers(ticket, input.coReviewers, plan?.reviewer.id ?? s(ticket.assignedReviewer), assignee?.id ?? ticket.assignee);
       const now = new Date();
       const common = {
         ...(plan?.set ?? {}),
+        ...(co?.set ?? {}),
         approvedBy: oid(user.id),
         approvedAt: now,
         reviewedBy: oid(user.id),
@@ -750,6 +893,7 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       );
       await log(base, user.id, "APPROVED", { fromStatus: from, toStatus: "APPROVED", message: input.message });
       if (plan) await announceReviewer(base, ticket, plan, user.id, "Initial assignment", false);
+      await announceCo(ticket, co, user.id, false);
       if (assignee) {
         await appendToQueue(ticket._id, assignee.id);
         await log(base, user.id, "ASSIGNED", { fromStatus: "APPROVED", toStatus: "ASSIGNED", to: assignee.name, message: input.message });
@@ -779,18 +923,21 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       need(can.assign);
       const assignee = await resolveAssignee(ticketDepartments(ticket), input.assignee, input.overrideCapacity);
       const plan = await planReviewer(ticket, input.reviewer, assignee.id, user.id, "Assigned with the ticket");
+      const co = await planCoReviewers(ticket, input.coReviewers, plan?.reviewer.id ?? s(ticket.assignedReviewer), assignee.id);
       await move(ticket, ["UNASSIGNED"], {
         status: "ASSIGNED",
         assignee: oid(assignee.id),
         assignedBy: oid(user.id),
         assignedAt: new Date(),
         ...(plan?.set ?? {}),
+        ...(co?.set ?? {}),
         ...(input.estimatedHours !== undefined ? { estimatedHours: input.estimatedHours } : {}),
         ...(input.expectedCompletion !== undefined ? { expectedCompletion: toDate(input.expectedCompletion) } : {}),
       }, plan?.push);
       await appendToQueue(ticket._id, assignee.id);
       await log(base, user.id, "ASSIGNED", { fromStatus: from, toStatus: "ASSIGNED", to: assignee.name, message: input.message });
       if (plan) await announceReviewer(base, ticket, plan, user.id, "Assigned with the ticket", false);
+      await announceCo(ticket, co, user.id, false);
       await note({ recipients: [assignee.id], title: "New ticket assigned to you", message: `${ticket.ticketNumber} · ${ticket.title}` });
       await note({ recipients: [ticket.createdBy], title: "Ticket assigned", message: `${ticket.ticketNumber} is now assigned to ${assignee.name}.` });
       return;
@@ -802,6 +949,7 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       const previous = ticket.assignee ? await User.findById(ticket.assignee).select("name").lean() : null;
       const assignee = await resolveAssignee(ticketDepartments(ticket), input.assignee, input.overrideCapacity);
       const plan = await planReviewer(ticket, input.reviewer, assignee.id, user.id, input.message);
+      const co = await planCoReviewers(ticket, input.coReviewers, plan?.reviewer.id ?? s(ticket.assignedReviewer), assignee.id);
       const tm = timerStop(ticket, "AUTO", "Ticket reassigned");
       await move(ticket, ["ASSIGNED", "IN_PROGRESS", "ON_HOLD"], {
         ...tm.set,
@@ -811,11 +959,13 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
         assignedAt: new Date(),
         startedAt: null,
         ...(plan?.set ?? {}),
+        ...(co?.set ?? {}),
         ...(input.estimatedHours !== undefined ? { estimatedHours: input.estimatedHours } : {}),
         ...(input.expectedCompletion !== undefined ? { expectedCompletion: toDate(input.expectedCompletion) } : {}),
       }, plan?.push || tm.push.timeLog ? { ...(plan?.push ?? {}), ...tm.push } : undefined);
       await appendToQueue(ticket._id, assignee.id);
       if (plan) await announceReviewer(base, ticket, plan, user.id, input.message, false);
+      await announceCo(ticket, co, user.id, false);
       await log(base, user.id, "REASSIGNED", { fromStatus: from, toStatus: "ASSIGNED", from: previous?.name ?? null, to: assignee.name, message: input.message });
       await note({ recipients: [assignee.id], title: "Ticket reassigned to you", message: `${ticket.ticketNumber} · ${ticket.title}` });
       await note({ recipients: [ticket.assignee], title: "Ticket reassigned", message: `${ticket.ticketNumber} is no longer assigned to you.` });
@@ -825,15 +975,18 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
 
     case "set_reviewer": {
       need(can.setReviewer, "Only the ticket's Project Manager or a Super Admin can assign or change the reviewer");
-      if (input.reviewer === s(ticket.assignedReviewer)) throw unprocessable("That person is already the reviewer", { reviewer: "Pick a different reviewer" });
+      const primaryChanged = input.reviewer !== s(ticket.assignedReviewer);
       const inReview = reviewAlreadyStarted(from);
-      // Changing the reviewer while work is awaiting review must be deliberate and explained.
-      if (inReview && !input.message) throw unprocessable("Explain why the reviewer is being changed", { message: "A reason is required while the review is in progress" });
+      // Changing the reviewers while work is awaiting review must be deliberate and explained.
+      if (inReview && !input.message) throw unprocessable("Explain why the reviewers are being changed", { message: "A reason is required while the review is in progress" });
       const plan = await planReviewer(ticket, input.reviewer, ticket.assignee, user.id, input.message);
-      if (!plan) return;
+      const co = await planCoReviewers(ticket, input.coReviewers, input.reviewer, ticket.assignee);
+      if (!plan && !co) throw unprocessable("That person is already the reviewer", { reviewer: "Pick a different reviewer" });
+      void primaryChanged;
       // The compare-and-set also guards against the previous reviewer acting at the same moment.
-      await move(ticket, [from], plan.set, plan.push);
-      await announceReviewer(base, ticket, plan, user.id, input.message, inReview);
+      await move(ticket, [from], { ...(plan?.set ?? {}), ...(co?.set ?? (plan ? { reviewApprovals: [] } : {})) }, plan?.push);
+      if (plan) await announceReviewer(base, ticket, plan, user.id, input.message, inReview);
+      await announceCo(ticket, co, user.id, inReview);
       return;
     }
 
@@ -909,23 +1062,66 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       return;
     }
 
+    case "record_progress": {
+      need(can.recordProgress, "Only the assignee can record progress while the ticket is In Progress");
+      const { next, errors, changes } = applyProgress(recordsOf(ticket), input.items);
+      assertDeliverables(errors);
+      if (!changes.length) return;
+      await move(ticket, ["IN_PROGRESS"], { deliverables: toStored(next) });
+      await log(base, user.id, "DELIVERABLE_PROGRESS", { message: changes.join("\n") });
+      return;
+    }
+
+    case "change_deliverables": {
+      need(can.changeDeliverables, "Only the ticket's Project Manager can change the requested deliverables");
+      const current = recordsOf(ticket);
+      const { next, errors } = mergeDeliverables(current, input.deliverables);
+      assertDeliverables(errors);
+      const changes = describeDeliverableChanges(current, next);
+      if (!changes.length) throw unprocessable("Nothing was changed");
+      await move(ticket, [from], { deliverables: toStored(next) });
+      await log(base, user.id, "DELIVERABLES_CHANGED", {
+        message: `${input.message}\n${changes.join("\n")}`,
+        changes: { deliverables: { from: deliverablesSnapshot(current), to: deliverablesSnapshot(next) } },
+      });
+      await note({
+        recipients: [ticket.createdBy, ticket.assignee, ticket.assignedReviewer],
+        title: "Requested deliverables changed",
+        message: `${ticket.ticketNumber}: ${changes.join("; ").slice(0, 200)}`,
+      });
+      return;
+    }
+
     case "submit_work": {
       need(can.submitWork);
+      assertDeliverablesDone(ticket, "Record your progress before submitting");
       const tm = timerStop(ticket, "AUTO", "Submitted for review");
-      await move(ticket, ["IN_PROGRESS"], { status: "SUBMITTED_FOR_REVIEW", reviewStatus: "PENDING", submittedAt: new Date(), submissionNote: input.message, ...tm.set }, tm.push.timeLog ? tm.push : undefined);
+      await move(ticket, ["IN_PROGRESS"], { status: "SUBMITTED_FOR_REVIEW", reviewStatus: "PENDING", reviewApprovals: [], submittedAt: new Date(), submissionNote: input.message, ...tm.set }, tm.push.timeLog ? tm.push : undefined);
       await log(base, user.id, "WORK_SUBMITTED", { fromStatus: from, toStatus: "SUBMITTED_FOR_REVIEW", message: input.message });
       // Routed to the assigned reviewer; only legacy tickets without one go back to the requester.
-      await note({ recipients: [reviewRoutedTo(ticket).id], title: "Work submitted for your review", message: `${ticket.ticketNumber} · ${ticket.title}` });
+      await note({ recipients: requiredReviewers(ticket), title: "Work submitted for your review", message: `${ticket.ticketNumber} · ${ticket.title}` });
       return;
     }
 
     case "accept": {
       need(can.review, "Only the assigned reviewer can approve this work");
+      // Approval is the verification: it can only happen once every requested quantity is reached.
+      assertDeliverablesDone(ticket, "Not every deliverable is complete, so request changes instead");
       const now = new Date();
+      // With several reviewers the ticket closes only after the last one approves (a Super Admin can close it alone).
+      const waiting = rights.admin ? [] : pendingReviewers(ticket).filter((id) => id !== user.id);
+      if (waiting.length) {
+        const names = await User.find({ _id: { $in: waiting.map(oid) } }).select("name").lean();
+        await Ticket.updateOne({ _id: ticket._id, status: "SUBMITTED_FOR_REVIEW" }, { $addToSet: { reviewApprovals: oid(user.id) }, $push: { reviewComments: { author: oid(user.id), decision: "APPROVED", comment: input.message, createdAt: now } } });
+        await log(base, user.id, "REVIEW_PARTIALLY_APPROVED", { message: `Approved. Still waiting for: ${names.map((n) => n.name).join(", ")}${input.message ? `\n${input.message}` : ""}` });
+        await note({ recipients: [ticket.assignee, ticket.createdBy], title: "Review partly approved", message: `${ticket.ticketNumber}: ${waiting.length} more reviewer${waiting.length === 1 ? "" : "s"} to approve.` });
+        return;
+      }
+      const verified = ticket.deliverables?.length ? { deliverables: toStored(verifyAll(recordsOf(ticket))) } : {};
       await move(
         ticket,
         ["SUBMITTED_FOR_REVIEW"],
-        { status: "COMPLETED", completedAt: now, reviewStatus: "APPROVED", reviewDecidedBy: oid(user.id), reviewDecidedAt: now },
+        { status: "COMPLETED", completedAt: now, reviewStatus: "APPROVED", reviewDecidedBy: oid(user.id), reviewDecidedAt: now, ...verified },
         { reviewComments: { author: oid(user.id), decision: "APPROVED", comment: input.message, createdAt: now } }
       );
       await log(base, user.id, "COMPLETED", { fromStatus: from, toStatus: "COMPLETED", message: input.message });
@@ -936,13 +1132,28 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
 
     case "request_changes": {
       need(can.review, "Only the assigned reviewer can send this work back");
+      // Optional partial sign-off ("1 of 2 videos is fine"), so verified progress is visible before the end.
+      const verification = applyVerification(recordsOf(ticket), input.verified);
+      assertDeliverables(verification.errors);
       await move(
         ticket,
         ["SUBMITTED_FOR_REVIEW"],
-        { status: "IN_PROGRESS", reviewStatus: "CHANGES_REQUESTED", submittedAt: null, reviewDecidedBy: oid(user.id), reviewDecidedAt: new Date() },
+        {
+          status: "IN_PROGRESS",
+          reviewStatus: "CHANGES_REQUESTED",
+          reviewApprovals: [],
+          submittedAt: null,
+          reviewDecidedBy: oid(user.id),
+          reviewDecidedAt: new Date(),
+          ...(verification.changes.length ? { deliverables: toStored(verification.next) } : {}),
+        },
         { reviewComments: { author: oid(user.id), decision: "CHANGES_REQUESTED", comment: input.message, createdAt: new Date() } }
       );
-      await log(base, user.id, "CHANGES_REQUESTED", { fromStatus: from, toStatus: "IN_PROGRESS", message: input.message });
+      await log(base, user.id, "CHANGES_REQUESTED", {
+        fromStatus: from,
+        toStatus: "IN_PROGRESS",
+        message: verification.changes.length ? `${input.message}\nVerified: ${verification.changes.join("; ")}` : input.message,
+      });
       await note({ recipients: [ticket.assignee], title: "Changes requested", message: `${ticket.ticketNumber}: ${input.message}` });
       return;
     }
@@ -952,6 +1163,7 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
       const tm = timerStop(ticket, "AUTO", "Ticket cancelled");
       await move(ticket, [from], { status: "CANCELLED", decisionReason: input.message, ...tm.set }, tm.push.timeLog ? tm.push : undefined);
       await log(base, user.id, "CANCELLED", { fromStatus: from, toStatus: "CANCELLED", message: input.message });
+      await cancelAutoTicketTask(ticket, user, "was cancelled");
       await note({ recipients: [ticket.createdBy, ticket.assignee, ...(from === "PENDING_APPROVAL" || from === "UNDER_REVIEW" ? await triageWho() : [])], title: "Ticket cancelled", message: `${ticket.ticketNumber} · ${ticket.title}` });
       return;
     }
@@ -986,12 +1198,12 @@ async function scopeFilter(user: CurrentUser, query: ListQuery): Promise<Filter>
       return { assignee: me, status: { $ne: "DRAFT" } };
     case "employee": {
       // A manager looking at one employee's queue. Project Managers only see the tickets they triage.
-      if (!hasPermission(user.role, "ticket:manage")) throw forbidden();
+      if (!hasPermission(user, "ticket:manage")) throw forbidden();
       if (!/^[a-f\d]{24}$/i.test(query.assignee)) throw unprocessable("Pick an employee", { assignee: "Required" });
       return { $and: [{ assignee: oid(query.assignee), status: { $ne: "DRAFT" } }, await ticketTriageFilter(user)] };
     }
     case "queue": {
-      if (!hasPermission(user.role, "ticket:manage")) throw forbidden();
+      if (!hasPermission(user, "ticket:manage")) throw forbidden();
       return { ...(await ticketTriageFilter(user)), status: { $ne: "DRAFT" } };
     }
     case "department": {
@@ -1041,13 +1253,37 @@ export async function listTickets(user: CurrentUser, query: ListQuery): Promise<
   }
   const positions = queueOwner && query.view !== "closed" ? await queuePositions(queueOwner) : null;
   const mayReorder = positions ? await reorderAuthority(user) : null;
+  // New = someone else's ticket this person has never opened; updated = changed since they last opened it.
+  const seenRows: any[] = rows.length ? await SeenItem.find({ user: oid(user.id), kind: "ticket", entity: { $in: rows.map((r) => r._id) } }).select("entity at").lean() : [];
+  const seenAt = new Map(seenRows.map((x) => [String(x.entity), new Date(x.at).getTime()]));
   const items = rows.map((r) => {
-    const dto = toDTO(r);
+    const mine = String(r.createdBy?._id ?? r.createdBy ?? "") === user.id;
+    const seen = seenAt.get(String(r._id));
+    const dto = { ...toDTO(r), isNew: !mine && seen === undefined, updatedSinceSeen: seen !== undefined && new Date(r.updatedAt).getTime() > seen + 1000 };
     if (!positions) return dto;
     const position = positions.get(dto.id) ?? null;
     return { ...dto, queuePosition: position, queueSize: positions.size, canReorder: position !== null && !!mayReorder?.(r) };
   });
   return paginate(items, total, query.page, query.pageSize);
+}
+
+/**
+ * Tickets linked to a project or a task. The same people see each ticket as on the ticket page itself
+ * (see `ticketRights`), so listing them under the work never widens access.
+ */
+export async function listWorkTickets(user: CurrentUser, link: { project?: string; task?: string }): Promise<TicketDTO[]> {
+  const me = oid(user.id);
+  const and: Filter[] = [link.task ? { task: oid(link.task) } : { project: oid(link.project!) }];
+  if (user.role === "SUPER_ADMIN") {
+    and.push({ $or: [{ status: { $ne: "DRAFT" } }, { createdBy: me }] });
+  } else {
+    const headed = await headedTicketDepartmentIds(user);
+    const involved: Filter[] = [{ assignee: me }, { assignedReviewer: me }, { coReviewers: me }, await ticketTriageFilter(user)];
+    if (headed.length) involved.push({ targetDepartment: { $in: headed } }, { requestingDepartment: { $in: headed } }, { additionalDepartments: { $in: headed } });
+    and.push({ $or: [{ createdBy: me }, { status: { $ne: "DRAFT" }, $or: involved }] });
+  }
+  const rows: any[] = await POPULATE(Ticket.find({ $and: and }).sort({ createdAt: -1 }).limit(200)).lean();
+  return rows.map(toDTO);
 }
 
 export async function ticketSummary(user: CurrentUser): Promise<TicketSummaryDTO> {
@@ -1077,7 +1313,7 @@ export async function ticketSummary(user: CurrentUser): Promise<TicketSummaryDTO
   ]);
 
   let queue: TicketSummaryDTO["queue"] = null;
-  if (hasPermission(user.role, "ticket:manage")) {
+  if (hasPermission(user, "ticket:manage")) {
     const f = await ticketTriageFilter(user);
     const [pa, ur, cl, un, od] = await Promise.all([
       count({ ...f, status: "PENDING_APPROVAL" }),
@@ -1151,7 +1387,7 @@ export async function departmentPeople(departmentId: string) {
  * estimated hours against capacity). Project Managers see their departments; Super Admins see all.
  */
 export async function teamWorkload(user: CurrentUser): Promise<TeamWorkloadDTO[]> {
-  if (!hasPermission(user.role, "ticket:manage")) throw forbidden();
+  if (!hasPermission(user, "ticket:manage")) throw forbidden();
   const ids = await triageDepartmentIds(user);
   const departments = await Department.find({ status: "ACTIVE", ...(ids ? { _id: { $in: ids } } : {}) }).select("name").sort({ name: 1 }).lean();
   const perDepartment = await Promise.all(departments.map(async (d) => (await departmentWorkload(d._id.toString())).map((r) => ({ ...r, department: d.name }))));

@@ -22,6 +22,8 @@ export type TicketLike = {
   projectManager?: any;
   reviewedBy?: any;
   assignedReviewer?: any;
+  coReviewers?: any[];
+  reviewApprovals?: any[];
   reviewStatus?: string | null;
 };
 
@@ -52,14 +54,14 @@ export async function ticketRights(user: CurrentUser, t: TicketLike): Promise<Ti
   const target = depts.find((d) => d._id.toString() === s(t.targetDepartment));
   const triager =
     admin ||
-    (hasPermission(user.role, "ticket:manage") && (t.projectManager
+    (hasPermission(user, "ticket:manage") && (t.projectManager
       ? s(t.projectManager) === user.id
       : !!target?.projectManagers?.some((p) => p.toString() === user.id)));
   const head = depts.some((d) => d.head?.toString() === user.id);
   const targetHead = target?.head?.toString() === user.id;
   const draft = t.status === "DRAFT";
-  const assignedReviewer = !!t.assignedReviewer && s(t.assignedReviewer) === user.id;
-  const reviewer = canReviewDeliverable({ userId: user.id, isAdmin: admin, ticket: { status: "SUBMITTED_FOR_REVIEW", createdBy: t.createdBy, assignee: t.assignee, assignedReviewer: t.assignedReviewer } });
+  const assignedReviewer = (!!t.assignedReviewer && s(t.assignedReviewer) === user.id) || (t.coReviewers ?? []).some((c) => s(c) === user.id);
+  const reviewer = canReviewDeliverable({ userId: user.id, isAdmin: admin, ticket: { status: "SUBMITTED_FOR_REVIEW", createdBy: t.createdBy, assignee: t.assignee, assignedReviewer: t.assignedReviewer, coReviewers: t.coReviewers, reviewApprovals: t.reviewApprovals } });
   const view = draft ? requester || admin : requester || assignee || triager || head || admin || assignedReviewer;
   return { admin, requester, assignee, triager, head, targetHead, assignedReviewer, reviewer, view };
 }
@@ -72,7 +74,7 @@ export function ticketDepartments(t: { targetDepartment: any; additionalDepartme
 
 export async function triageDepartmentIds(user: CurrentUser): Promise<Types.ObjectId[] | null> {
   if (user.role === "SUPER_ADMIN") return null;
-  if (!hasPermission(user.role, "ticket:manage")) return [];
+  if (!hasPermission(user, "ticket:manage")) return [];
   const rows = await Department.find({ projectManagers: oid(user.id) }).select("_id").lean();
   return rows.map((r) => r._id);
 }
@@ -85,7 +87,7 @@ export async function headedTicketDepartmentIds(user: CurrentUser): Promise<Type
 /** Directly routed tickets plus department tickets that have no selected reviewer. */
 export async function ticketTriageFilter(user: CurrentUser): Promise<Filter> {
   if (user.role === "SUPER_ADMIN") return {};
-  if (!hasPermission(user.role, "ticket:manage")) return { _id: { $in: [] } };
+  if (!hasPermission(user, "ticket:manage")) return { _id: { $in: [] } };
   const departments = await triageDepartmentIds(user);
   return { $or: [
     { projectManager: oid(user.id) },
@@ -138,6 +140,11 @@ export function ticketCan(r: TicketRights, t: TicketLike) {
     resume: (r.assignee || r.triager) && st === "ON_HOLD",
     submitWork: r.assignee && st === "IN_PROGRESS",
     trackTime: r.assignee && st === "IN_PROGRESS",
+    // Only the person doing the work reports progress, and only while working on it.
+    recordProgress: r.assignee && st === "IN_PROGRESS",
+    // The requester edits deliverables through `edit` until approval. Any change after that (or during
+    // triage) is an authorised requirement change by the Project Manager, with a reason on record.
+    changeDeliverables: ((r.triager && !ownTicket) || r.admin) && open && notDraft,
     // Routed to the assigned reviewer (the requester only on legacy tickets without one). Never the assignee.
     review: st === "SUBMITTED_FOR_REVIEW" && r.reviewer,
     // The Project Manager can name or change the reviewer until the ticket closes. During a review it needs a reason.

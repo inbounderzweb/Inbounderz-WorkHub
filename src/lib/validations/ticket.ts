@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TASK_PRIORITIES, TICKET_STATUSES } from "@/lib/constants";
+import { DELIVERABLE_LIMIT, DELIVERABLE_MAX_QUANTITY, TASK_PRIORITIES, TICKET_STATUSES } from "@/lib/constants";
 import { objectId, optionalDateString, optionalObjectId } from "./common";
 
 const link = z
@@ -7,6 +7,20 @@ const link = z
   .trim()
   .max(500)
   .refine((v) => /^https?:\/\//i.test(v), "Links must start with http:// or https://");
+
+/** One requested output. `id` is present for rows that already exist on the ticket. */
+export const deliverableInputSchema = z.object({
+  id: objectId.optional().nullable(),
+  type: z.string().trim().min(1, "Choose or type a deliverable type").max(60, "Use at most 60 characters"),
+  quantity: z
+    .number({ message: "Enter a quantity" })
+    .int("Use a whole number")
+    .min(1, "At least 1")
+    .max(DELIVERABLE_MAX_QUANTITY, `At most ${DELIVERABLE_MAX_QUANTITY}`),
+  specifications: z.string().trim().max(2000, "Use at most 2000 characters").optional().default(""),
+});
+const deliverables = z.array(deliverableInputSchema).max(DELIVERABLE_LIMIT, `Up to ${DELIVERABLE_LIMIT} deliverables`);
+const count = z.number().int("Use a whole number").min(0).max(DELIVERABLE_MAX_QUANTITY);
 
 const ticketFields = {
   title: z.string().trim().min(3, "Title is too short").max(200),
@@ -16,7 +30,11 @@ const ticketFields = {
   dueDate: optionalDateString,
   suggestedEmployee: optionalObjectId,
   projectManager: optionalObjectId,
+  /** Optional work context. With a project but no task, a task is created from the ticket on submission. */
+  project: optionalObjectId,
+  task: optionalObjectId,
   referenceLinks: z.array(link).max(10),
+  deliverables,
 };
 
 export const createTicketSchema = z.object({
@@ -24,6 +42,7 @@ export const createTicketSchema = z.object({
   category: ticketFields.category.optional().default("Other"),
   priority: ticketFields.priority.default("MEDIUM"),
   referenceLinks: ticketFields.referenceLinks.optional().default([]),
+  deliverables: deliverables.optional().default([]),
   targetDepartment: objectId,
   /** Other departments to involve as well (optional). */
   additionalDepartments: z.array(objectId).max(5).optional().default([]),
@@ -43,6 +62,8 @@ const assignFields = {
   overrideCapacity: z.boolean().optional().default(false),
   /** Independent reviewer of the finished work. Optional: without one the requester reviews (legacy). */
   reviewer: optionalObjectId,
+  /** Extra reviewers. All of them plus the main reviewer must approve before the ticket closes. */
+  coReviewers: z.array(objectId).max(10).optional(),
 };
 
 /** Every state change goes through one validated action endpoint. */
@@ -57,6 +78,7 @@ export const ticketActionSchema = z.discriminatedUnion("action", [
     /** Leave empty when nobody is available: the ticket stays in the Unassigned queue. */
     assignee: optionalObjectId,
     reviewer: assignFields.reviewer,
+    coReviewers: assignFields.coReviewers,
     estimatedHours: assignFields.estimatedHours,
     expectedCompletion: assignFields.expectedCompletion,
     overrideCapacity: assignFields.overrideCapacity,
@@ -65,7 +87,7 @@ export const ticketActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("assign"), ...assignFields, message: z.string().trim().max(2000).optional().default("") }),
   z.object({ action: z.literal("reassign"), ...assignFields, message }),
   /** Name or change the reviewer. A reason is required once the work is already waiting for review. */
-  z.object({ action: z.literal("set_reviewer"), reviewer: objectId, message: z.string().trim().max(2000).optional().default("") }),
+  z.object({ action: z.literal("set_reviewer"), reviewer: objectId, coReviewers: assignFields.coReviewers, message: z.string().trim().max(2000).optional().default("") }),
   z.object({ action: z.literal("set_dates"), estimatedHours: assignFields.estimatedHours, expectedCompletion: assignFields.expectedCompletion }),
   z.object({ action: z.literal("set_priority"), priority: z.enum(TASK_PRIORITIES), message: z.string().trim().max(2000).optional().default("") }),
   z.object({ action: z.literal("start"), pausePrevious: z.boolean().optional() }),
@@ -76,7 +98,19 @@ export const ticketActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("pause_timer"), message: z.string().trim().max(500).optional().default("") }),
   z.object({ action: z.literal("submit_work"), message: z.string().trim().max(2000).optional().default("") }),
   z.object({ action: z.literal("accept"), message: z.string().trim().max(2000).optional().default("") }),
-  z.object({ action: z.literal("request_changes"), message }),
+  z.object({
+    action: z.literal("request_changes"),
+    message,
+    /** Optional partial sign-off: how many completed items of each deliverable the reviewer accepts. */
+    verified: z.array(z.object({ id: objectId, verifiedQuantity: count })).max(DELIVERABLE_LIMIT).optional().default([]),
+  }),
+  /** Assignee records how many items of each deliverable are done. */
+  z.object({
+    action: z.literal("record_progress"),
+    items: z.array(z.object({ id: objectId, completedQuantity: count })).min(1, "Nothing to update").max(DELIVERABLE_LIMIT),
+  }),
+  /** Authorised change to the requested deliverables once the requester can no longer edit. Reason required. */
+  z.object({ action: z.literal("change_deliverables"), deliverables, message }),
   z.object({ action: z.literal("cancel"), message: z.string().trim().max(2000).optional().default("") }),
   z.object({ action: z.literal("escalate"), message }),
   z.object({ action: z.literal("comment"), message }),

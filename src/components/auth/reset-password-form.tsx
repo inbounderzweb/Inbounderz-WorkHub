@@ -37,7 +37,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
         <h1 className="text-2xl font-semibold tracking-tight">Set a new password</h1>
         <p className="text-sm text-muted-foreground">Use at least 8 characters with upper- and lowercase letters and a number.</p>
       </div>
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+      <form method="post" onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
         <FormRow label="New password" htmlFor="password" error={formState.errors.password?.message}>
           <PasswordInput id="password" autoComplete="new-password" {...register("password")} />
         </FormRow>

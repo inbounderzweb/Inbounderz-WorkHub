@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalPhone, phoneError } from "@/lib/phone";
 
 export const objectIdRegex = /^[a-f\d]{24}$/i;
 
@@ -26,3 +27,20 @@ export const paginationSchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(10),
   q: z.string().trim().max(100).optional().default(""),
 });
+
+/**
+ * A phone number: country code + number (see lib/phone.ts), stored as "+91 9876543210". Empty is allowed here;
+ * make it required where needed with `requiredPhoneSchema`. Older free-typed numbers are read and stored canonically.
+ */
+export const phoneSchema = z
+  .string()
+  .trim()
+  .max(30, "That number is too long")
+  .superRefine((v, ctx) => { const e = phoneError(v); if (e) ctx.addIssue({ code: "custom", message: e }); })
+  .transform(canonicalPhone);
+export const requiredPhoneSchema = z
+  .string()
+  .trim()
+  .max(30, "That number is too long")
+  .superRefine((v, ctx) => { const e = phoneError(v, { required: true }); if (e) ctx.addIssue({ code: "custom", message: e }); })
+  .transform(canonicalPhone);

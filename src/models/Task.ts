@@ -22,6 +22,13 @@ const TimeLogSchema = new Schema(
     pauseReason: { type: String, trim: true, default: "", maxlength: 500 },
     /** PAUSED = paused manually; AUTO = stopped because the task left In Progress / was reassigned. */
     endKind: { type: String, enum: ["PAUSED", "AUTO"], default: "PAUSED" },
+    /** Set when someone corrects the times afterwards; `originalSeconds` keeps what the timer recorded. */
+    editedAt: { type: Date, default: null },
+    editedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    editReason: { type: String, trim: true, default: "", maxlength: 500 },
+    originalSeconds: { type: Number, min: 0, default: null },
+    /** Typed in by hand rather than recorded by the timer. */
+    addedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { _id: true }
 );
@@ -37,6 +44,10 @@ const TaskSchema = new Schema(
     parentTask: { type: Schema.Types.ObjectId, ref: "Task", default: null },
     milestone: { type: Schema.Types.ObjectId, ref: "Milestone", default: null },
     department: { type: Schema.Types.ObjectId, ref: "Department", default: null },
+    /** Workflow stage key (see lib/stages.ts and Project.stages). Null = unstaged; older tasks have none. */
+    stage: { type: String, trim: true, maxlength: 40, default: null },
+    /** How the stage was set: suggested from the department, chosen by a person, or filled in by the migration script. */
+    stageSource: { type: String, enum: ["SUGGESTED", "MANUAL", "MIGRATION", null], default: null },
 
     status: { type: String, enum: TASK_STATUSES, default: "TODO" },
     priority: { type: String, enum: TASK_PRIORITIES, default: "MEDIUM" },
@@ -53,6 +64,8 @@ const TaskSchema = new Schema(
     startDate: { type: Date, default: null },
     dueDate: { type: Date, default: null },
     completedAt: { type: Date, default: null },
+    /** Set once the "due within 24 hours" reminder went out, so it is sent a single time. */
+    dueSoonNotified: { type: Boolean, default: false },
 
     // Review / approval
     /** Approval of a work request before work starts, separate from completion review. */
@@ -107,6 +120,10 @@ TaskSchema.index({ taskNumber: 1 }, { unique: true });
 TaskSchema.index({ dependencies: 1 });
 TaskSchema.index({ "timer.by": 1, "timer.running": 1 });
 TaskSchema.index({ milestone: 1 });
+TaskSchema.index({ project: 1, stage: 1, status: 1 });
+// Live-update polling: "what changed in these projects since …".
+TaskSchema.index({ project: 1, updatedAt: -1 });
+TaskSchema.index({ updatedAt: -1 });
 
 export type TaskDoc = InferSchemaType<typeof TaskSchema> & { _id: Types.ObjectId };
 export const Task = defineModel("Task", TaskSchema);

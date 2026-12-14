@@ -386,6 +386,7 @@ export function toNotificationDTO(n: any): NotificationDTO {
     title: n.title,
     message: n.message ?? "",
     link: n.link ?? "",
+    actionable: !!n.actionable,
     isRead: !!n.isRead,
     createdAt: iso(n.createdAt)!,
     actor: toUserRef(n.actor),

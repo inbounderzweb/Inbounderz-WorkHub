@@ -8,5 +8,5 @@ export const GET = withAuth(async (req, _ctx, user) => listTasks(user, parseQuer
 
 export const POST = withAuth(
   async (req, _ctx, user) => Response.json(await createTask(user, await parseBody(req, createTaskSchema)), { status: 201 }),
-  { permission: "task:manage" }
+  { permission: "task:create" }
 );

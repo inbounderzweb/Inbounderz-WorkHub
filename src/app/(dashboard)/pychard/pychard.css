@@ -1,0 +1,115 @@
+/*
+ * Pychard 3D theme. Applies only inside elements with the `pychard` class (always together with `dark`, so
+ * the app's own dark tokens apply first). Nothing here touches the rest of the application.
+ */
+.pychard {
+  color-scheme: dark;
+  --background: oklch(0.155 0.03 268);
+  --foreground: oklch(0.955 0.012 268);
+  --card: oklch(0.205 0.035 270 / 0.72);
+  --card-foreground: oklch(0.955 0.012 268);
+  --popover: oklch(0.2 0.035 270);
+  --popover-foreground: oklch(0.955 0.012 268);
+  --primary: oklch(0.7 0.17 285);
+  --primary-foreground: oklch(0.16 0.03 270);
+  --secondary: oklch(0.27 0.04 270);
+  --secondary-foreground: oklch(0.93 0.015 268);
+  --muted: oklch(0.25 0.035 270);
+  --muted-foreground: oklch(0.73 0.03 268);
+  --accent: oklch(0.3 0.06 280);
+  --accent-foreground: oklch(0.96 0.01 268);
+  --destructive: oklch(0.66 0.2 22);
+  --border: oklch(0.8 0.06 275 / 0.13);
+  --input: oklch(0.8 0.06 275 / 0.18);
+  --ring: oklch(0.7 0.17 285 / 0.7);
+
+  /* Status colours shared by the 2D and 3D views. */
+  --py-done: oklch(0.76 0.16 160);
+  --py-active: oklch(0.72 0.17 285);
+  --py-blocked: oklch(0.78 0.16 70);
+  --py-late: oklch(0.68 0.2 25);
+  --py-pending: oklch(0.55 0.03 268);
+  --py-blue: oklch(0.72 0.14 245);
+
+  background-color: var(--background);
+  color: var(--foreground);
+  font-feature-settings: "ss01", "cv11";
+}
+
+/* The full-bleed page canvas behind every Pychard screen. */
+.pychard-page {
+  background-image:
+    radial-gradient(60rem 30rem at 12% -10%, oklch(0.45 0.16 285 / 0.28), transparent 70%),
+    radial-gradient(50rem 26rem at 95% 5%, oklch(0.5 0.13 245 / 0.2), transparent 70%),
+    radial-gradient(40rem 24rem at 50% 110%, oklch(0.55 0.14 160 / 0.12), transparent 70%);
+  background-attachment: fixed;
+}
+
+/* Glass panels: translucent, a hairline border and a faint top highlight. */
+.pychard .py-glass {
+  background: linear-gradient(180deg, oklch(0.26 0.045 272 / 0.62), oklch(0.19 0.035 270 / 0.62));
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.06), 0 18px 40px -24px oklch(0 0 0 / 0.7);
+  backdrop-filter: blur(14px);
+}
+
+.pychard .py-glass-hover {
+  transition: border-color 160ms ease, transform 160ms ease, background-color 160ms ease;
+}
+.pychard .py-glass-hover:hover {
+  border-color: oklch(0.72 0.15 285 / 0.45);
+  transform: translateY(-1px);
+}
+
+.pychard .py-eyebrow {
+  font-size: 0.6875rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.pychard .py-num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* Native selects and date inputs follow the dark colour scheme without portals. */
+.pychard .py-field {
+  height: 2.25rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--input);
+  background: oklch(0.2 0.035 270 / 0.8);
+  padding: 0 0.65rem;
+  font-size: 0.875rem;
+  color: var(--foreground);
+}
+.pychard .py-field:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+@keyframes py-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.pychard .py-live-dot {
+  animation: py-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes py-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.pychard .py-rise {
+  animation: py-rise 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pychard .py-live-dot,
+  .pychard .py-rise {
+    animation: none;
+  }
+  .pychard .py-glass-hover:hover {
+    transform: none;
+  }
+}

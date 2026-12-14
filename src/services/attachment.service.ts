@@ -63,7 +63,7 @@ async function entityAccess(ctx: AccessContext, entityType: string, entityId: Ty
     };
   }
   if (entityType === "Ticket") {
-    const ticket = await Ticket.findById(entityId).select("status createdBy assignee targetDepartment additionalDepartments requestingDepartment projectManager assignedReviewer ticketNumber").lean();
+    const ticket = await Ticket.findById(entityId).select("status createdBy assignee targetDepartment additionalDepartments requestingDepartment projectManager assignedReviewer coReviewers reviewApprovals ticketNumber").lean();
     if (!ticket) return null;
     const rights = await ticketRights(ctx.user, ticket);
     if (!rights.view) return null;

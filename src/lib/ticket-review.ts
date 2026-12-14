@@ -16,6 +16,8 @@ export type ReviewTicketLike = {
   createdBy: Id;
   assignee?: Id;
   assignedReviewer?: Id;
+  coReviewers?: Id[] | null;
+  reviewApprovals?: Id[] | null;
   reviewStatus?: string | null;
   submittedAt?: Date | string | null;
 };
@@ -23,6 +25,17 @@ export type ReviewTicketLike = {
 /** Who the submitted work is routed to: the assigned reviewer, otherwise (legacy) the requester. */
 export function reviewRoutedTo(t: Pick<ReviewTicketLike, "createdBy" | "assignedReviewer">): { id: string; legacy: boolean } {
   return t.assignedReviewer ? { id: sid(t.assignedReviewer), legacy: false } : { id: sid(t.createdBy), legacy: true };
+}
+
+/** Everyone who must approve: the routed reviewer plus any co-reviewers. */
+export function requiredReviewers(t: Pick<ReviewTicketLike, "createdBy" | "assignedReviewer" | "coReviewers">): string[] {
+  return [...new Set([reviewRoutedTo(t).id, ...(t.coReviewers ?? []).map(sid)].filter(Boolean))];
+}
+
+/** Required reviewers who haven't approved yet. */
+export function pendingReviewers(t: ReviewTicketLike): string[] {
+  const done = new Set((t.reviewApprovals ?? []).map(sid));
+  return requiredReviewers(t).filter((id) => !done.has(id));
 }
 
 /**
@@ -36,7 +49,7 @@ export function canReviewDeliverable(i: { userId: string; isAdmin: boolean; tick
   if (t.status !== "SUBMITTED_FOR_REVIEW") return false;
   if (i.isAdmin) return true;
   if (sid(t.assignee) === i.userId) return false;
-  return reviewRoutedTo(t).id === i.userId;
+  return pendingReviewers(t).includes(i.userId);
 }
 
 /** Why a person can't be the reviewer, or null when fine. The reviewer must differ from the assignee. */

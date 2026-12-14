@@ -1,5 +1,6 @@
 "use client";
 
+import { formatPhone } from "@/components/shared/phone-input";
 import { day } from "@/lib/dates";
 import Link from "next/link";
 import { useState } from "react";
@@ -132,7 +133,7 @@ export function EmployeeProfile({
           <InfoRow icon={Mail} label="Email">
             <a href={`mailto:${e.email}`} className="hover:text-primary">{e.email}</a>
           </InfoRow>
-          <InfoRow icon={Phone} label="Phone">{e.phone || "—"}</InfoRow>
+          <InfoRow icon={Phone} label="Phone">{formatPhone(e.phone) || "—"}</InfoRow>
           <InfoRow icon={IdCard} label="Employee ID">
             <span className="font-mono">{e.employeeId}</span>
           </InfoRow>

@@ -1,5 +1,5 @@
 import "server-only";
-import type { Types } from "mongoose";
+import type { ClientSession, Types } from "mongoose";
 import { headers } from "next/headers";
 import { AuditLog } from "@/models";
 
@@ -26,11 +26,10 @@ async function requestMeta() {
   }
 }
 
-/** Audit logging must never break the business operation that triggered it. */
-export async function recordAudit(entry: AuditEntry): Promise<void> {
-  try {
-    const meta = await requestMeta();
-    await AuditLog.create({
+async function writeAudit(entry: AuditEntry, session?: ClientSession) {
+  const meta = await requestMeta();
+  await AuditLog.create(
+    [{
       actor: entry.actorId ?? null,
       action: entry.action,
       entityType: entry.entityType,
@@ -38,7 +37,18 @@ export async function recordAudit(entry: AuditEntry): Promise<void> {
       summary: entry.summary ?? "",
       changes: entry.changes && Object.keys(entry.changes).length ? entry.changes : null,
       ...meta,
-    });
+    }],
+    { session }
+  );
+}
+
+/** For access changes: a failure here fails (and rolls back) the change, so none goes unrecorded. */
+export const recordAuditInTransaction = writeAudit;
+
+/** Audit logging must never break the business operation that triggered it. */
+export async function recordAudit(entry: AuditEntry): Promise<void> {
+  try {
+    await writeAudit(entry);
   } catch (err) {
     console.error("[audit] failed to record", entry.action, err);
   }

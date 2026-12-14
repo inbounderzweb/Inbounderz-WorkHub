@@ -162,10 +162,12 @@ export function WorkloadView() {
               <SelectTrigger className="w-full sm:w-44" aria-label="Department"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value={ALL}>All departments</SelectItem>{overview?.filters.departments.map((d) => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}</SelectContent>
             </Select>
-            <Select value={project || ALL} onValueChange={pick(setProject)}>
-              <SelectTrigger className="w-full sm:w-44" aria-label="Project"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value={ALL}>All projects</SelectItem>{overview?.filters.projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
-            </Select>
+            {overview?.filters.projects.length || project ? (
+              <Select value={project || ALL} onValueChange={pick(setProject)}>
+                <SelectTrigger className="w-full sm:w-44" aria-label="Project"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value={ALL}>All projects</SelectItem>{overview?.filters.projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
+              </Select>
+            ) : null}
             <Select value={status || ALL} onValueChange={(v) => setCategory(v === ALL ? "" : (v as WorkloadCategory))}>
               <SelectTrigger className="w-full sm:w-48" aria-label="Workload status"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value={ALL}>All workload levels</SelectItem>{(Object.keys(CATEGORY) as WorkloadCategory[]).map((c) => <SelectItem key={c} value={c}>{CATEGORY[c].label}</SelectItem>)}</SelectContent>
@@ -185,7 +187,7 @@ export function WorkloadView() {
         {project ? <p className="border-b bg-muted/30 px-4 py-2 text-xs text-muted-foreground">Filtered by project: only that project&apos;s tasks are counted. Tickets don&apos;t belong to projects, so they are left out.</p> : null}
 
         {error ? <ErrorState message={error.message} onRetry={() => mutate()} /> : isLoading && !data ? <TableSkeleton rows={6} cols={8} /> : !items.length ? (
-          <EmptyState icon={Users} title={filtersActive ? "No employees match your filters" : "No employees in your scope"} description={filtersActive ? "Try adjusting the filters." : "Employees show up here once they belong to a department or project you manage."} action={filtersActive ? <Button variant="outline" size="sm" onClick={reset}>Clear filters</Button> : null} />
+          <EmptyState icon={Users} title={filtersActive ? "No employees match your filters" : "No employees in your scope"} description={filtersActive ? "Try adjusting the filters." : "Employees show up here once they belong to your department, or to a department or project you manage."} action={filtersActive ? <Button variant="outline" size="sm" onClick={reset}>Clear filters</Button> : null} />
         ) : (
           <>
             <Table>

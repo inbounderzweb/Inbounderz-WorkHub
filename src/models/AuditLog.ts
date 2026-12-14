@@ -1,5 +1,5 @@
 import { Schema, type InferSchemaType, type Types } from "mongoose";
-import { defineModel } from "./_helpers";
+import { defineModel, makeAppendOnly } from "./_helpers";
 
 const AuditLogSchema = new Schema(
   {
@@ -20,6 +20,8 @@ const AuditLogSchema = new Schema(
 AuditLogSchema.index({ createdAt: -1 });
 AuditLogSchema.index({ entityType: 1, entityId: 1, createdAt: -1 });
 AuditLogSchema.index({ actor: 1, createdAt: -1 });
+
+makeAppendOnly(AuditLogSchema, "Audit log");
 
 export type AuditLogDoc = InferSchemaType<typeof AuditLogSchema> & { _id: Types.ObjectId };
 export const AuditLog = defineModel("AuditLog", AuditLogSchema);
