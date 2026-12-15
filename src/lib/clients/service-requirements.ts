@@ -18,7 +18,7 @@ import {
   type RequirementStatus,
   type ServiceType,
 } from "@/lib/constants";
-import { customFieldKey, defaultCustomValues, displayCustomValue, missingRequired, parseCustomValues, type CustomFieldDef } from "./custom-fields";
+import { customFieldKey, defaultCustomValues, displayCustomValue, extraFieldsSchema, missingRequired, parseCustomValues, type CustomFieldDef } from "./custom-fields";
 
 export const SOCIAL_PLATFORMS = ["Instagram", "Facebook", "LinkedIn", "X (Twitter)", "YouTube", "Pinterest", "Snapchat", "WhatsApp", "Other"] as const;
 export const VIDEO_PLATFORMS = [...SOCIAL_PLATFORMS, "TV / OTT", "Website"] as const;
@@ -170,6 +170,8 @@ export const requirementInputSchema = z.object({
   adSpend: money,
   agencyFee: money,
   config: z.record(z.string(), z.unknown()).default({}),
+  /** Fields added for this client only (validated with the custom-field rules). */
+  extraFields: z.array(z.unknown()).default([]),
 });
 export type RequirementInput = z.input<typeof requirementInputSchema>;
 
@@ -181,6 +183,7 @@ export type NormalizedRequirement = {
   adSpend: number | null;
   agencyFee: number | null;
   config: RequirementConfig;
+  extraFields: CustomFieldDef[];
   summary: string;
 };
 
@@ -306,7 +309,13 @@ export function parseRequirement(
   const base = requirementInputSchema.safeParse(raw);
   if (!base.success) return { ok: false, errors: flattenIssues(base.error.issues) };
   const v = base.data;
-  const fields = opts.fields ?? [];
+  const extra = extraFieldsSchema.safeParse(v.extraFields);
+  if (!extra.success) return { ok: false, errors: { extraFields: extra.error.issues[0]?.message ?? "Invalid fields" } };
+  const serviceFields = opts.fields ?? [];
+  const taken = new Set(serviceFields.map((f) => f.id));
+  if (extra.data.some((f: CustomFieldDef) => taken.has(f.id))) return { ok: false, errors: { extraFields: "A field was added twice" } };
+  const extraFields = extra.data as CustomFieldDef[];
+  const fields = [...serviceFields, ...extraFields];
   const cfg = schemaFor(v.serviceType).safeParse(v.config);
   const custom = parseCustomValues(fields, v.config, opts.existingConfig ?? {});
   if (!cfg.success || Object.keys(custom.errors).length) {
@@ -322,7 +331,7 @@ export function parseRequirement(
   if (Object.keys(errors).length) return { ok: false, errors };
   return {
     ok: true,
-    value: { serviceType: v.serviceType, status: v.status, currency: v.currency, ...amounts, config, summary: summarizeRequirement(v.serviceType, config, fields) },
+    value: { serviceType: v.serviceType, status: v.status, currency: v.currency, ...amounts, config, extraFields, summary: summarizeRequirement(v.serviceType, config, fields) },
   };
 }
 

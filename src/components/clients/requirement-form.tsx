@@ -39,9 +39,10 @@ import {
 } from "@/lib/clients/service-requirements";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
-import type { CustomFieldDef } from "@/lib/clients/custom-fields";
+import { customFieldKey, defaultCustomValues, MAX_EXTRA_FIELDS, type CustomFieldDef } from "@/lib/clients/custom-fields";
 import type { RequirementDTO } from "@/types/dto";
 import { RequirementStatusBadge } from "./client-badges";
+import { AddFieldDialog } from "./add-field-dialog";
 
 /** What the form edits. Numbers stay as text while typing; the shared schema coerces them. */
 export type RequirementDraft = {
@@ -55,23 +56,25 @@ export type RequirementDraft = {
   adSpend: string;
   agencyFee: string;
   config: Record<string, unknown>;
+  /** Fields added for this client only, on top of the service's own fields. */
+  extraFields: CustomFieldDef[];
   /** Code of the live project this requirement belongs to. A linked requirement is read-only. */
   lockedBy?: string;
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 export const newDraft = (serviceType: ServiceType, currency: Currency = DEFAULT_CURRENCY, fields: readonly CustomFieldDef[] = []): RequirementDraft => ({
-  key: uid(), serviceType, status: "INTERESTED", currency, proposedBudget: "", adSpend: "", agencyFee: "", config: defaultConfig(serviceType, fields),
+  key: uid(), serviceType, status: "INTERESTED", currency, proposedBudget: "", adSpend: "", agencyFee: "", config: defaultConfig(serviceType, fields), extraFields: [],
 });
 const str = (n: number | null) => (n === null || n === undefined ? "" : String(n));
 export const draftFromDTO = (r: RequirementDTO): RequirementDraft => ({
   key: r.id, id: r.id, serviceType: r.serviceType, status: r.status, currency: r.currency,
-  proposedBudget: str(r.proposedBudget), adSpend: str(r.adSpend), agencyFee: str(r.agencyFee), config: { ...defaultConfig(r.serviceType), ...r.config },
+  proposedBudget: str(r.proposedBudget), adSpend: str(r.adSpend), agencyFee: str(r.agencyFee), config: { ...defaultConfig(r.serviceType), ...r.config }, extraFields: r.extraFields ?? [],
   lockedBy: r.linkedProject?.code,
 });
 export const draftPayload = (d: RequirementDraft) => ({
   ...(d.id ? { id: d.id } : {}), serviceType: d.serviceType, status: d.status, currency: d.currency,
-  proposedBudget: d.proposedBudget, adSpend: d.adSpend, agencyFee: d.agencyFee, config: d.config,
+  proposedBudget: d.proposedBudget, adSpend: d.adSpend, agencyFee: d.agencyFee, config: d.config, extraFields: d.extraFields,
 });
 /** The same rules the server applies, so problems show before saving. The server stays authoritative. */
 export function draftErrors(d: RequirementDraft, fields: readonly CustomFieldDef[] = []): Record<string, string> {
@@ -187,8 +190,32 @@ function Field({ spec, value, onChange, error, disabled, id }: { spec: FieldSpec
 }
 
 /** The configuration, money and status of one requirement. Shared by the form cards and the add/edit dialog. */
-export function RequirementFields({ draft, onChange, errors, disabled, idPrefix, customFields = [] }: { draft: RequirementDraft; onChange: (d: RequirementDraft) => void; errors: Record<string, string>; disabled?: boolean; idPrefix: string; customFields?: readonly CustomFieldDef[] }) {
-  const specs = fieldsFor(draft.serviceType, customFields);
+/** "Add field" plus the fields added for this client, each removable (its answer goes with it). */
+function ExtraFieldsBar({ draft, onChange, onAdd, error, disabled }: { draft: RequirementDraft; onChange: (d: RequirementDraft) => void; onAdd: () => void; error?: string; disabled?: boolean }) {
+  const remove = (f: CustomFieldDef) => {
+    const config = { ...draft.config };
+    delete config[customFieldKey(f.id)];
+    onChange({ ...draft, config, extraFields: draft.extraFields.filter((x) => x.id !== f.id) });
+  };
+  return (
+    <div className="space-y-2 rounded-xl border border-dashed p-2.5 sm:col-span-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button type="button" size="sm" variant="outline" disabled={disabled || draft.extraFields.length >= MAX_EXTRA_FIELDS} onClick={onAdd}><Plus /> Add field</Button>
+        {draft.extraFields.length ? <span className="text-xs text-muted-foreground">Added for this client:</span> : <span className="text-xs text-muted-foreground">Need something this service doesn&apos;t ask for? Add your own field.</span>}
+        {draft.extraFields.map((f) => (
+          <span key={f.id} className="inline-flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-xs">
+            {f.label}
+            {disabled ? null : <button type="button" aria-label={`Remove the field ${f.label}`} onClick={() => remove(f)} className="text-muted-foreground hover:text-destructive"><X className="size-3" /></button>}
+          </span>
+        ))}
+      </div>
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+    </div>
+  );
+}
+
+export function RequirementFields({ draft, onChange, errors, disabled, idPrefix, customFields = [], addField }: { draft: RequirementDraft; onChange: (d: RequirementDraft) => void; errors: Record<string, string>; disabled?: boolean; idPrefix: string; customFields?: readonly CustomFieldDef[]; addField?: () => void }) {
+  const specs = fieldsFor(draft.serviceType, [...customFields, ...draft.extraFields]);
   const amounts = amountsFor(draft.serviceType);
   const setConfig = (key: string, v: unknown) => onChange({ ...draft, config: { ...draft.config, [key]: v } });
   const groups = [...new Set(specs.filter((s) => s.group).map((s) => s.group!))];
@@ -220,6 +247,7 @@ export function RequirementFields({ draft, onChange, errors, disabled, idPrefix,
       {specs.filter((s) => !s.group).map((s) => (
         <Field key={s.key} spec={s} id={`${idPrefix}-${s.key}`} value={draft.config[s.key]} onChange={(v) => setConfig(s.key, v)} error={errors[`config.${s.key}`]} disabled={disabled} />
       ))}
+      {addField ? <ExtraFieldsBar draft={draft} onChange={onChange} onAdd={addField} error={errors.extraFields} disabled={disabled} /> : null}
 
       <fieldset className="grid gap-3 sm:col-span-2 sm:grid-cols-3">
         <legend className="mb-1 text-sm font-medium">Money <span className="font-normal text-muted-foreground">(kept separate, never added together)</span></legend>
@@ -256,10 +284,12 @@ function DepartmentChips({ departments, className }: { departments: DeptChip[]; 
   );
 }
 
-function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onRemove, errors, disabled, departments, customFields }: { departments?: DeptChip[]; customFields?: CustomFieldDef[]; idPrefix: string; draft: RequirementDraft; index: number; open: boolean; onToggle: () => void; onChange: (d: RequirementDraft) => void; onRemove: () => void; errors: Record<string, string>; disabled?: boolean }) {
+function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onRemove, errors, disabled, departments, service, isAdmin }: { departments?: DeptChip[]; service?: ServiceTypeDTO; isAdmin: boolean; idPrefix: string; draft: RequirementDraft; index: number; open: boolean; onToggle: () => void; onChange: (d: RequirementDraft) => void; onRemove: () => void; errors: Record<string, string>; disabled?: boolean }) {
   const Icon = ICONS[draft.serviceType] ?? Layers;
   const locked = !!draft.lockedBy;
-  const summary = summarizeRequirement(draft.serviceType, draft.config, customFields);
+  const customFields = service?.fields ?? [];
+  const [adding, setAdding] = useState(false);
+  const summary = summarizeRequirement(draft.serviceType, draft.config, [...customFields, ...draft.extraFields]);
   const errorCount = Object.keys(errors).length;
   const amount = draft.serviceType === "SEM" ? (draft.adSpend ? `${formatMoney(Number(draft.adSpend), draft.currency)} ad spend` : "") : draft.proposedBudget ? formatMoney(Number(draft.proposedBudget), draft.currency) : "";
   return (
@@ -282,7 +312,15 @@ function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onR
       </div>
       <div id={`${idPrefix}-body-${draft.key}`} hidden={!open} className="border-t p-3">
         {locked ? <p className="mb-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">This requirement is part of project {draft.lockedBy}, so it can no longer be edited here.</p> : null}
-        <RequirementFields draft={draft} onChange={onChange} errors={errors} disabled={disabled || locked} idPrefix={`${idPrefix}-req-${draft.key}`} customFields={customFields} />
+        <RequirementFields draft={draft} onChange={onChange} errors={errors} disabled={disabled || locked} idPrefix={`${idPrefix}-req-${draft.key}`} customFields={customFields} addField={locked ? undefined : () => setAdding(true)} />
+        {adding ? (
+          <AddFieldDialog
+            service={service} serviceName={service?.name ?? serviceLabel(draft.serviceType)} canSaveToService={isAdmin}
+            existing={[...customFields, ...draft.extraFields]}
+            onAddToClient={(f) => onChange({ ...draft, extraFields: [...draft.extraFields, f], config: { ...draft.config, ...defaultCustomValues([f]) } })}
+            onClose={() => setAdding(false)}
+          />
+        ) : null}
       </div>
     </li>
   );
@@ -395,7 +433,8 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
               onChange={(next) => onChange(value.map((x) => (x.key === d.key ? next : x)))}
               onRemove={() => remove(d)}
               departments={info(d.serviceType)?.departments}
-              customFields={info(d.serviceType)?.fields}
+              service={info(d.serviceType)}
+              isAdmin={isAdmin}
               errors={errorsFor(errors, prefix, i)}
             />
           ))}

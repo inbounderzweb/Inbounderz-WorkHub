@@ -813,6 +813,8 @@ export type RequirementDTO = {
   status: import("@/lib/constants").RequirementStatus;
   /** Validated per service type; see lib/clients/service-requirements.ts. */
   config: Record<string, unknown>;
+  /** Fields added for this client only, on top of the service's own fields. */
+  extraFields: import("@/lib/clients/custom-fields").CustomFieldDef[];
   summary: string;
   currency: import("@/lib/constants").Currency;
   proposedBudget: number | null;

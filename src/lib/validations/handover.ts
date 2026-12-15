@@ -13,6 +13,7 @@ export const requirementPatchSchema = z.object({
   adSpend: z.union([z.number(), z.null(), z.literal("")]).optional().transform((v) => (v === "" ? null : v)),
   agencyFee: z.union([z.number(), z.null(), z.literal("")]).optional().transform((v) => (v === "" ? null : v)),
   config: z.record(z.string(), z.unknown()).optional(),
+  extraFields: z.array(z.unknown()).optional(),
   expectedUpdatedAt: z.string().datetime().optional(),
 });
 

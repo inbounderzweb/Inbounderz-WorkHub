@@ -69,4 +69,22 @@ t("values of a deleted field are kept (plain values only), never validated", () 
   assert.ok(!("cf_gone0002" in r.value.config) && !("notAField" in r.value.config));
 });
 
+t("fields added for one client are validated, required and stored with the requirement", () => {
+  const extra = [{ id: "extra001", label: "Competitor sites", type: "text", required: true }];
+  const r1 = parse({ serviceType: "SMM", status: "REQUIREMENT_COLLECTED", extraFields: extra, config: { posters: 1, platforms: ["Instagram"], billingCycle: "MONTHLY", cf_reels001: 2, cf_nda00001: true } });
+  assert.ok(!r1.ok && r1.errors["config.cf_extra001"]);
+  const r2 = parse({ serviceType: "SMM", extraFields: extra, config: { cf_extra001: "acme.com" } });
+  assert.ok(r2.ok, JSON.stringify(r2));
+  assert.deepEqual(r2.value.extraFields, [{ id: "extra001", label: "Competitor sites", type: "text", options: [], required: true, help: "" }]);
+  assert.match(r2.value.summary, /Competitor sites: acme.com/);
+});
+t("a bad or clashing extra field is refused", () => {
+  const bad = parse({ serviceType: "SMM", extraFields: [{ id: "extra001", label: "Tone", type: "dropdown", options: [] }] });
+  assert.ok(!bad.ok && bad.errors.extraFields);
+  const clash = parse({ serviceType: "SMM", extraFields: [{ id: "reels001", label: "Other", type: "text" }] });
+  assert.ok(!clash.ok && clash.errors.extraFields);
+  const many = parse({ serviceType: "SMM", extraFields: Array.from({ length: 21 }, (_, i) => ({ id: `many${String(i).padStart(4, "0")}`, label: `F${i}`, type: "text" })) });
+  assert.ok(!many.ok && many.errors.extraFields);
+});
+
 console.log(`\n${n} checks passed`);

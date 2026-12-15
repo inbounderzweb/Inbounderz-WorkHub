@@ -40,6 +40,7 @@ function flatReq(r: any): Record<string, unknown> {
     agencyFee: r.agencyFee ?? null,
   };
   for (const [k, v] of Object.entries(r.config ?? {})) out[`config.${k}`] = Array.isArray(v) ? v.join(", ") : v;
+  out.extraFields = (r.extraFields ?? []).map((f: any) => `${f.label} (${f.type}${f.required ? ", required" : ""}${f.options?.length ? `: ${f.options.join("/")}` : ""})`).join("; ");
   return out;
 }
 function diffReq(before: any, after: any): Change {
@@ -77,6 +78,7 @@ function toDTO(r: any, rights: ClientRights, link: RequirementDTO["linkedProject
     serviceType: r.serviceType,
     status: r.status,
     config: r.config ?? {},
+    extraFields: (r.extraFields ?? []).map((f: any) => ({ id: f.id, label: f.label, type: f.type, options: f.options ?? [], required: !!f.required, help: f.help ?? "" })),
     summary: r.summary ?? "",
     currency: r.currency,
     // Prices are not for a department head who was only named on the work.
@@ -151,6 +153,7 @@ const docFrom = (v: NormalizedRequirement) => ({
   adSpend: v.adSpend,
   agencyFee: v.agencyFee,
   config: v.config,
+  extraFields: v.extraFields,
   summary: v.summary,
 });
 
@@ -254,6 +257,7 @@ export async function updateRequirement(user: CurrentUser, clientId: string, req
     adSpend: input.adSpend !== undefined ? input.adSpend : existing.adSpend,
     agencyFee: input.agencyFee !== undefined ? input.agencyFee : existing.agencyFee,
     config: input.config ? { ...(existing.config ?? {}), ...input.config } : existing.config,
+    extraFields: input.extraFields ?? existing.extraFields ?? [],
   };
   const [item] = await parseAll([merged], "requirement", new Map([[requirementId, existing]]));
   const ctx: RequirementContext = { actor: user, client, session: undefined };

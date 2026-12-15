@@ -16,6 +16,19 @@ import { defineModel } from "./_helpers";
  *  - Deleting only stops it being offered for new requirements (`isActive: false`); requirements and projects that
  *    already use it keep it, and a deleted service can be restored.
  */
+/** One custom requirement field (also used for fields added on a single client's requirement). */
+export const CustomFieldSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    label: { type: String, required: true, trim: true, maxlength: 80 },
+    type: { type: String, enum: CUSTOM_FIELD_TYPES, required: true },
+    options: [{ type: String, trim: true, maxlength: 80 }],
+    required: { type: Boolean, default: false },
+    help: { type: String, trim: true, default: "", maxlength: 200 },
+  },
+  { _id: false }
+);
+
 const ServiceTypeOptionSchema = new Schema(
   {
     key: { type: String, trim: true },
@@ -26,17 +39,7 @@ const ServiceTypeOptionSchema = new Schema(
     isActive: { type: Boolean, default: true },
     departments: [{ type: Schema.Types.ObjectId, ref: "Department" }],
     checklist: [{ type: String, trim: true, maxlength: 300 }],
-    fields: [
-      {
-        _id: false,
-        id: { type: String, required: true },
-        label: { type: String, required: true, trim: true, maxlength: 80 },
-        type: { type: String, enum: CUSTOM_FIELD_TYPES, required: true },
-        options: [{ type: String, trim: true, maxlength: 80 }],
-        required: { type: Boolean, default: false },
-        help: { type: String, trim: true, default: "", maxlength: 200 },
-      },
-    ],
+    fields: [CustomFieldSchema],
     order: { type: Number, default: 100 },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

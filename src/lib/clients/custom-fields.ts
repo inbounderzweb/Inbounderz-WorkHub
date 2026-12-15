@@ -25,6 +25,8 @@ export const OPTION_FIELD_TYPES: readonly CustomFieldType[] = ["checkboxes", "dr
 export const hasOptions = (t: CustomFieldType) => OPTION_FIELD_TYPES.includes(t);
 
 export const MAX_CUSTOM_FIELDS = 40;
+/** Fields that can be added on one client's requirement. */
+export const MAX_EXTRA_FIELDS = 20;
 export const MAX_FIELD_OPTIONS = 50;
 const MAX_TEXT = 200;
 const MAX_PARAGRAPH = 2000;
@@ -78,6 +80,9 @@ export const customFieldsSchema = z
       labels.add(f.label.toLowerCase());
     });
   });
+
+/** Fields added on one client's requirement: same rules, fewer of them. */
+export const extraFieldsSchema = customFieldsSchema.pipe(z.array(z.any()).max(MAX_EXTRA_FIELDS, `Up to ${MAX_EXTRA_FIELDS} extra fields per service`));
 
 /* ------------------------------ Values ------------------------------ */
 
