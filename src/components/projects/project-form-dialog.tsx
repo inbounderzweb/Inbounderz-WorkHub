@@ -5,7 +5,7 @@ import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowRight, Check, Search, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Search, Sparkles, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -20,12 +20,42 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { useDepartmentOptions, useEmployeeOptions } from "@/hooks/use-options";
 import { createProjectSchema, type CreateProjectInput } from "@/lib/validations/project";
-import { APPROVAL_MODE_LABELS, APPROVAL_MODES, PROJECT_STATUSES, serviceLabel, TASK_PRIORITIES, humanize, projectStatusLabel } from "@/lib/constants";
+import { APPROVAL_MODE_LABELS, APPROVAL_MODES, PROJECT_STATUSES, serviceLabel, serviceShortLabel, TASK_PRIORITIES, humanize, projectStatusLabel } from "@/lib/constants";
 import { statusEditError } from "@/lib/handover";
 import { api, fetcher, qs } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
+import { hasPermission } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
+import type { ServiceTypeDTO } from "@/types/service-type";
 import type { ClientDepartmentsDTO, ClientDTO, EmployeeOptionDTO, Paginated, ProjectDetailDTO, ProjectDTO, RequirementDTO } from "@/types/dto";
+
+/** A client service and the departments that deliver it (Settings → Service types). */
+type ClientNeed = { type: string; label: string; departments: { id: string; name: string; color: string }[] };
+
+const LOAD_STYLE: Record<string, { label: string; bar: string; text: string }> = {
+  NONE: { label: "Free", bar: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400" },
+  LOW: { label: "Light", bar: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400" },
+  MODERATE: { label: "Moderate", bar: "bg-amber-500", text: "text-amber-700 dark:text-amber-400" },
+  HIGH: { label: "Busy", bar: "bg-orange-500", text: "text-orange-700 dark:text-orange-400" },
+  OVERLOADED: { label: "Overloaded", bar: "bg-red-500", text: "text-red-700 dark:text-red-400" },
+};
+
+/** This week's load for one person: a short bar, the percentage and how much is open. */
+function LoadMeter({ load }: { load: NonNullable<EmployeeOptionDTO["load"]> }) {
+  const style = LOAD_STYLE[load.category] ?? LOAD_STYLE.MODERATE;
+  const title = `${load.utilization}% of this week's hours booked · ${load.activeItems} open item(s) · ${load.availableHours}h free${load.overdue ? ` · ${load.overdue} overdue` : ""}`;
+  return (
+    <span className="hidden w-32 shrink-0 flex-col gap-1 sm:flex" title={title} aria-label={title}>
+      <span className="flex items-center justify-between text-[11px]">
+        <span className={cn("font-medium", style.text)}>{style.label}</span>
+        <span className="tabular-nums text-muted-foreground">{load.utilization}% · {load.activeItems} open</span>
+      </span>
+      <span className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <span className={cn("block h-full rounded-full", style.bar)} style={{ width: `${Math.min(100, Math.max(load.utilization, load.activeItems ? 4 : 0))}%` }} />
+      </span>
+    </span>
+  );
+}
 
 type Member = { user: string; department: string; projectRole: "LEAD" | "MEMBER" | "REVIEWER" | "OBSERVER" };
 
@@ -68,7 +98,11 @@ function DepartmentAllocation({
   excludeIds,
   message,
   onMessage,
+  withLoad,
+  services,
 }: {
+  withLoad: boolean;
+  services: string[];
   message?: string;
   onMessage?: (text: string) => void;
   department: { id: string; name: string; color: string };
@@ -79,12 +113,14 @@ function DepartmentAllocation({
   excludeIds: string[];
 }) {
   const { data, isLoading } = useSWR<EmployeeOptionDTO[]>(
-    `/api/employees${qs({ minimal: 1, department: department.id, status: "ACTIVE" })}`,
+    `/api/employees${qs({ minimal: 1, department: department.id, status: "ACTIVE", ...(withLoad ? { withLoad: 1 } : {}) })}`,
     fetcher
   );
-  const rows = (data ?? []).filter(
-    (e) => !excludeIds.includes(e.id) && (!filter || `${e.name} ${e.email} ${e.employeeId}`.toLowerCase().includes(filter.toLowerCase()))
-  );
+  // Least busy first, so the people with room for this project are at the top.
+  const rows = (data ?? [])
+    .filter((e) => !excludeIds.includes(e.id) && (!filter || `${e.name} ${e.email} ${e.employeeId}`.toLowerCase().includes(filter.toLowerCase())))
+    .sort((a, b) => (a.load && b.load ? a.load.utilization - b.load.utilization || a.load.activeItems - b.load.activeItems : 0) || a.name.localeCompare(b.name));
+  const suggested = new Set(rows.filter((e) => e.load && e.load.category !== "HIGH" && e.load.category !== "OVERLOADED").slice(0, 2).map((e) => e.id));
   const selectedHere = members.filter((m) => m.department === department.id).length;
 
   return (
@@ -93,8 +129,9 @@ function DepartmentAllocation({
         <span className="flex items-center gap-2 text-sm font-medium">
           <span className="size-2 rounded-full" style={{ backgroundColor: department.color }} />
           {department.name}
+          {services.length ? <span className="font-normal text-xs text-muted-foreground">· for {services.join(", ")}</span> : null}
         </span>
-        <span className="text-xs text-muted-foreground">{selectedHere} selected</span>
+        <span className="text-xs text-muted-foreground">{selectedHere} selected{withLoad && rows.length ? " · least busy first" : ""}</span>
       </header>
       {onMessage ? (
         <div className="space-y-1 border-b p-3">
@@ -119,10 +156,11 @@ function DepartmentAllocation({
                 <label htmlFor={`m-${department.id}-${e.id}`} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                   <UserAvatar name={e.name} size="sm" />
                   <span className="min-w-0">
-                    <span className="block truncate text-sm">{e.name}</span>
+                    <span className="flex items-center gap-1.5 truncate text-sm">{e.name}{suggested.has(e.id) ? <span className="inline-flex items-center gap-0.5 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"><Sparkles className="size-2.5" />Suggested</span> : null}</span>
                     <span className="block truncate text-xs text-muted-foreground">{e.employeeId} · {humanize(e.role ?? "EMPLOYEE")}</span>
                   </span>
                 </label>
+                {e.load ? <LoadMeter load={e.load} /> : null}
                 {m ? (
                   <Select value={m.projectRole} onValueChange={(v) => onRole(e.id, v as Member["projectRole"])}>
                     <SelectTrigger size="sm" className="w-28" aria-label={`Project role for ${e.name}`}>
@@ -178,6 +216,15 @@ function ProjectFormContents({
   const { data: clientList } = useSWR<Paginated<ClientDTO>>(open && !isEdit ? `/api/clients${qs({ pageSize: 100, sort: "name", status: "ACTIVE" })}` : null, fetcher, { revalidateOnFocus: false });
   const clientOptions = clientList?.items ?? [];
   const [clientLoading, setClientLoading] = useState(false);
+  const [needs, setNeeds] = useState<ClientNeed[]>([]);
+  const { data: serviceTypes } = useSWR<ServiceTypeDTO[]>(open && !isEdit ? "/api/service-types" : null, fetcher, { revalidateOnFocus: false });
+  const canSeeLoad = hasPermission(me, "workload:view");
+  /** Department id → the client services it delivers. */
+  const servicesByDept = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const n of needs) for (const d of n.departments) map.set(d.id, [...(map.get(d.id) ?? []), n.label]);
+    return map;
+  }, [needs]);
   const selectedClientRef = useWatch({ control, name: "clientRef" }) ?? "";
 
   // What the last chosen client filled in, so switching clients replaces it without touching your own edits.
@@ -207,6 +254,14 @@ function ProjectFormContents({
           ])
         : [[] as RequirementDTO[], null];
       const live = reqs.filter((r) => r.status !== "NOT_PROCEEDING");
+      // Each service the client asked for → the departments that deliver it.
+      const types = serviceTypes ?? (await api<ServiceTypeDTO[]>("/api/service-types").catch(() => [] as ServiceTypeDTO[]));
+      const clientNeeds: ClientNeed[] = [...new Set(live.map((r) => r.serviceType as string))].map((type) => ({
+        type,
+        label: serviceShortLabel(type),
+        departments: (types.find((t) => t.type === type)?.departments ?? []).filter((d) => activeDepts.some((a) => a.id === d.id)),
+      }));
+      setNeeds(clientNeeds);
       const total = live.reduce((sum, r) => sum + (r.proposedBudget ?? 0), 0);
       // Super Admin only: for a Project Manager, switching this would silently hand the project to someone else.
       const managerId = me.role === "SUPER_ADMIN" ? c?.projectManager?.id : undefined;
@@ -215,7 +270,10 @@ function ProjectFormContents({
       autoFill("description", live.map((r) => `${serviceLabel(r.serviceType)}: ${r.summary}`).join("\n").slice(0, 5000));
       autoFill("budget", total > 0 ? total : null);
       autoFill("notes", c?.notes ?? null);
-      autoFill("departments", (depts?.items ?? []).map((d) => d.department.id).filter((d) => activeDepts.some((a) => a.id === d)));
+      autoFill("departments", [...new Set([
+        ...clientNeeds.flatMap((n) => n.departments.map((d) => d.id)),
+        ...(depts?.items ?? []).map((d) => d.department.id),
+      ])].filter((d) => activeDepts.some((a) => a.id === d)));
       if (c) toast.success(`Details filled in from ${c.name}`, { description: "Check them and change anything you need." });
     } finally { setClientLoading(false); }
   }
@@ -283,6 +341,7 @@ function ProjectFormContents({
     }
   }
 
+  const values = useWatch({ control });
   const managerName =
     pms?.find((p) => p.id === managerId)?.name ?? (me.role === "PROJECT_MANAGER" && (!managerId || managerId === me.id) ? me.name : project?.manager?.name ?? "—");
 
@@ -363,6 +422,20 @@ function ProjectFormContents({
     <div className="space-y-4">
       <div>
         <p className="mb-2 text-sm font-medium">1. Select participating departments</p>
+        {needs.length ? (
+          <div className="mb-3 rounded-lg border border-primary/30 bg-primary/5 p-3">
+            <p className="text-xs font-medium">{values.client || "The client"} needs</p>
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              {needs.map((n) => (
+                <li key={n.type} className="rounded-md border bg-background px-2 py-1 text-xs">
+                  <span className="font-medium">{n.label}</span>
+                  <span className="text-muted-foreground"> → {n.departments.length ? n.departments.map((d) => d.name).join(", ") : "no department set"}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1.5 text-[11px] text-muted-foreground">These departments are ticked for you from the client&apos;s service requirements. Add or remove any you need.</p>
+          </div>
+        ) : null}
         <div className="grid gap-2 sm:grid-cols-2">
           {activeDepts.map((d) => {
             const on = selectedDepts.includes(d.id);
@@ -378,7 +451,10 @@ function ProjectFormContents({
                   {on ? <Check className="size-3" /> : null}
                 </span>
                 <span className="size-2 rounded-full" style={{ backgroundColor: d.color }} />
-                <span className="flex-1 truncate font-medium">{d.name}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{d.name}</span>
+                  {servicesByDept.get(d.id)?.length ? <span className="block truncate text-[11px] text-primary">Needed for {servicesByDept.get(d.id)!.join(", ")}</span> : null}
+                </span>
                 <span className="font-mono text-xs text-muted-foreground">{d.code}</span>
               </button>
             );
@@ -403,7 +479,7 @@ function ProjectFormContents({
         ) : (
           <div className="space-y-3">
             {activeDepts.filter((d) => selectedDepts.includes(d.id)).map((d) => (
-              <DepartmentAllocation key={d.id} department={d} members={members} onToggle={toggleMember} onRole={setRole} filter={filter} excludeIds={managerId ? [managerId] : []} message={departmentMessages.find((m) => m.department === d.id)?.message} onMessage={isEdit ? undefined : (t) => setMessage(d.id, t)} />
+              <DepartmentAllocation key={d.id} department={d} withLoad={canSeeLoad} services={servicesByDept.get(d.id) ?? []} members={members} onToggle={toggleMember} onRole={setRole} filter={filter} excludeIds={managerId ? [managerId] : []} message={departmentMessages.find((m) => m.department === d.id)?.message} onMessage={isEdit ? undefined : (t) => setMessage(d.id, t)} />
             ))}
           </div>
         )}
@@ -412,7 +488,6 @@ function ProjectFormContents({
     </div>
   );
 
-  const values = useWatch({ control });
   const review = (
     <div className="space-y-4 text-sm">
       <dl className="grid gap-x-6 gap-y-3 rounded-lg border p-4 sm:grid-cols-2">

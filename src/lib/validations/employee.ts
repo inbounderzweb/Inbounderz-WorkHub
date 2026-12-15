@@ -62,4 +62,10 @@ export const employeeListQuerySchema = z.object({
     .union([z.literal("1"), z.literal("true"), z.literal("0"), z.literal("false"), z.literal("")])
     .optional()
     .transform((v) => v === "1" || v === "true"),
+
+  /** With `minimal`: add each person's current weekly workload (needs workload:view). */
+  withLoad: z
+    .union([z.literal("1"), z.literal("true"), z.literal("0"), z.literal("false"), z.literal("")])
+    .optional()
+    .transform((v) => v === "1" || v === "true"),
 });

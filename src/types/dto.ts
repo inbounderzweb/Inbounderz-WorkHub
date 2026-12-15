@@ -66,6 +66,8 @@ export type EmployeeOptionDTO = {
   role: RoleKey | null;
   departmentId: string | null;
   status: UserStatus;
+  /** Only with `withLoad=1`: this week's workload, as on the Workload page. */
+  load?: { utilization: number; category: WorkloadCategory; activeItems: number; availableHours: number; overdue: number };
 };
 
 export type DepartmentDTO = {

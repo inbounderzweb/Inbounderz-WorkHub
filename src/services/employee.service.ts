@@ -18,6 +18,7 @@ import { Department, nextSequence, ProjectMember, Task, User } from "@/models";
 import type { EmployeeDetailDTO, EmployeeDTO, EmployeeOptionDTO, Paginated } from "@/types/dto";
 import { employeeVisibilityFilter, includesId, managedDepartmentIds, oid, type Filter } from "./scope";
 import { markSeen } from "./seen.service";
+import { accumulateLoads, finalizeLoad, loadSettings, periodCapacity } from "./workload.service";
 import { removeGrantsOnRoleChange } from "./user-access.service";
 import { DEPT_REF_FIELDS, iso, toDepartmentRef, toTaskSummary, toUserRef, USER_REF_FIELDS } from "./mappers";
 
@@ -161,7 +162,7 @@ export async function listEmployees(
       .sort({ name: 1 })
       .limit(500)
       .lean();
-    return rows.map((u) => ({
+    const options: EmployeeOptionDTO[] = rows.map((u) => ({
       id: u._id.toString(),
       name: u.name,
       email: u.email,
@@ -170,6 +171,17 @@ export async function listEmployees(
       departmentId: u.department ? u.department.toString() : null,
       status: u.status as UserStatus,
     }));
+    // Same numbers as the Workload page (this week), so a Project Manager can allocate the least busy people.
+    if (query.withLoad && rows.length && hasPermission(actor, "workload:view")) {
+      const settings = await loadSettings();
+      const capacity = periodCapacity(settings, "week");
+      const loads = await accumulateLoads(rows.map((u) => u._id as Types.ObjectId), { settings });
+      for (const o of options) {
+        const f = finalizeLoad(loads.get(o.id), settings, capacity);
+        o.load = { utilization: f.utilization, category: f.category, activeItems: f.items, availableHours: f.availableHours, overdue: f.overdue };
+      }
+    }
+    return options;
   }
 
   const sortField = query.sort.replace(/^-/, "");
