@@ -271,7 +271,7 @@ function ProjectFormContents({
       for (const r of live) {
         const deptIds = clientNeeds.find((n) => n.type === r.serviceType)?.departments.map((d) => d.id) ?? [];
         if (!deptIds.length) continue;
-        const rows = configRows(r.serviceType, r.config).map((row) => `• ${row.label}: ${row.value}`);
+        const rows = configRows(r.serviceType, r.config, types.find((t) => t.type === r.serviceType)?.fields).map((row) => `• ${row.label}: ${row.value}`);
         const text = [`${serviceLabel(r.serviceType)}${r.summary ? `: ${r.summary}` : ""}`, ...rows].join("\n");
         for (const id of deptIds) briefs.set(id, [...(briefs.get(id) ?? []), text]);
       }

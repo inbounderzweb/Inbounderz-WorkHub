@@ -39,6 +39,7 @@ import {
 } from "@/lib/clients/service-requirements";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import type { CustomFieldDef } from "@/lib/clients/custom-fields";
 import type { RequirementDTO } from "@/types/dto";
 import { RequirementStatusBadge } from "./client-badges";
 
@@ -59,8 +60,8 @@ export type RequirementDraft = {
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
-export const newDraft = (serviceType: ServiceType, currency: Currency = DEFAULT_CURRENCY): RequirementDraft => ({
-  key: uid(), serviceType, status: "INTERESTED", currency, proposedBudget: "", adSpend: "", agencyFee: "", config: defaultConfig(serviceType),
+export const newDraft = (serviceType: ServiceType, currency: Currency = DEFAULT_CURRENCY, fields: readonly CustomFieldDef[] = []): RequirementDraft => ({
+  key: uid(), serviceType, status: "INTERESTED", currency, proposedBudget: "", adSpend: "", agencyFee: "", config: defaultConfig(serviceType, fields),
 });
 const str = (n: number | null) => (n === null || n === undefined ? "" : String(n));
 export const draftFromDTO = (r: RequirementDTO): RequirementDraft => ({
@@ -73,8 +74,8 @@ export const draftPayload = (d: RequirementDraft) => ({
   proposedBudget: d.proposedBudget, adSpend: d.adSpend, agencyFee: d.agencyFee, config: d.config,
 });
 /** The same rules the server applies, so problems show before saving. The server stays authoritative. */
-export function draftErrors(d: RequirementDraft): Record<string, string> {
-  const r = parseRequirement(draftPayload(d));
+export function draftErrors(d: RequirementDraft, fields: readonly CustomFieldDef[] = []): Record<string, string> {
+  const r = parseRequirement(draftPayload(d), { fields });
   return r.ok ? {} : r.errors;
 }
 /** Server errors arrive as `<prefix>.<index>.<field>`; returns the ones for one item. */
@@ -138,6 +139,24 @@ function Field({ spec, value, onChange, error, disabled, id }: { spec: FieldSpec
           </SelectContent>
         </Select>
       );
+    case "radio":
+      return wrap(
+        <div id={id} role="radiogroup" aria-label={spec.label} aria-invalid={invalid} className={cn("flex flex-wrap gap-2", invalid && "rounded-lg border border-destructive p-2")}>
+          {spec.options!.map((o) => {
+            const on = value === o.value;
+            return (
+              <button
+                key={o.value} type="button" role="radio" aria-checked={on} disabled={disabled}
+                onClick={() => onChange(on ? null : o.value)}
+                className={cn("flex items-center gap-2 rounded-lg border px-2.5 py-1 text-sm transition-colors disabled:opacity-50", on && "border-primary/40 bg-primary/5")}
+              >
+                <span className={cn("grid size-4 place-items-center rounded-full border", on && "border-primary")}>{on ? <span className="size-2 rounded-full bg-primary" /> : null}</span>
+                {o.label}
+              </button>
+            );
+          })}
+        </div>
+      );
     case "multi": {
       const list = (Array.isArray(value) ? value : []) as string[];
       return wrap(
@@ -155,16 +174,21 @@ function Field({ spec, value, onChange, error, disabled, id }: { spec: FieldSpec
       return wrap(<TagsInput id={id} disabled={disabled} invalid={invalid} value={(Array.isArray(value) ? value : []) as string[]} onChange={onChange} />);
     case "flag":
       return (
-        <label className={cn("flex items-center gap-2 text-sm", spec.wide && "sm:col-span-2")}>
-          <Checkbox id={id} disabled={disabled} checked={!!value} onCheckedChange={(c) => onChange(c === true)} /> {spec.label}
-        </label>
+        <div className={cn("space-y-1", spec.wide && "sm:col-span-2")}>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox id={id} disabled={disabled} aria-invalid={invalid} checked={!!value} onCheckedChange={(c) => onChange(c === true)} /> {spec.label}
+            {spec.required ? <span className="text-destructive" aria-hidden>*</span> : null}
+          </label>
+          {spec.hint ? <p className="pl-6 text-xs text-muted-foreground">{spec.hint}</p> : null}
+          {error ? <p className="pl-6 text-xs text-destructive">{error}</p> : null}
+        </div>
       );
   }
 }
 
 /** The configuration, money and status of one requirement. Shared by the form cards and the add/edit dialog. */
-export function RequirementFields({ draft, onChange, errors, disabled, idPrefix }: { draft: RequirementDraft; onChange: (d: RequirementDraft) => void; errors: Record<string, string>; disabled?: boolean; idPrefix: string }) {
-  const specs = fieldsFor(draft.serviceType);
+export function RequirementFields({ draft, onChange, errors, disabled, idPrefix, customFields = [] }: { draft: RequirementDraft; onChange: (d: RequirementDraft) => void; errors: Record<string, string>; disabled?: boolean; idPrefix: string; customFields?: readonly CustomFieldDef[] }) {
+  const specs = fieldsFor(draft.serviceType, customFields);
   const amounts = amountsFor(draft.serviceType);
   const setConfig = (key: string, v: unknown) => onChange({ ...draft, config: { ...draft.config, [key]: v } });
   const groups = [...new Set(specs.filter((s) => s.group).map((s) => s.group!))];
@@ -232,10 +256,10 @@ function DepartmentChips({ departments, className }: { departments: DeptChip[]; 
   );
 }
 
-function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onRemove, errors, disabled, departments }: { departments?: DeptChip[]; idPrefix: string; draft: RequirementDraft; index: number; open: boolean; onToggle: () => void; onChange: (d: RequirementDraft) => void; onRemove: () => void; errors: Record<string, string>; disabled?: boolean }) {
+function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onRemove, errors, disabled, departments, customFields }: { departments?: DeptChip[]; customFields?: CustomFieldDef[]; idPrefix: string; draft: RequirementDraft; index: number; open: boolean; onToggle: () => void; onChange: (d: RequirementDraft) => void; onRemove: () => void; errors: Record<string, string>; disabled?: boolean }) {
   const Icon = ICONS[draft.serviceType] ?? Layers;
   const locked = !!draft.lockedBy;
-  const summary = summarizeRequirement(draft.serviceType, draft.config);
+  const summary = summarizeRequirement(draft.serviceType, draft.config, customFields);
   const errorCount = Object.keys(errors).length;
   const amount = draft.serviceType === "SEM" ? (draft.adSpend ? `${formatMoney(Number(draft.adSpend), draft.currency)} ad spend` : "") : draft.proposedBudget ? formatMoney(Number(draft.proposedBudget), draft.currency) : "";
   return (
@@ -258,7 +282,7 @@ function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onR
       </div>
       <div id={`${idPrefix}-body-${draft.key}`} hidden={!open} className="border-t p-3">
         {locked ? <p className="mb-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">This requirement is part of project {draft.lockedBy}, so it can no longer be edited here.</p> : null}
-        <RequirementFields draft={draft} onChange={onChange} errors={errors} disabled={disabled || locked} idPrefix={`${idPrefix}-req-${draft.key}`} />
+        <RequirementFields draft={draft} onChange={onChange} errors={errors} disabled={disabled || locked} idPrefix={`${idPrefix}-req-${draft.key}`} customFields={customFields} />
       </div>
     </li>
   );
@@ -275,7 +299,7 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
 
   const add = (type: ServiceType) => {
     const back = stash.current.get(type)?.pop();
-    const draft = back ?? newDraft(type, defaultCurrency);
+    const draft = back ?? newDraft(type, defaultCurrency, info(type)?.fields);
     onChange([...value, draft]);
     setOpen((p) => new Set(p).add(draft.key));
   };
@@ -335,7 +359,7 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
                 <DropdownMenuContent align="end" className="w-64">
                   <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{svc.departments.length ? `Delivered by ${svc.departments.map((d) => d.name).join(", ")}` : "No delivering department yet"}</DropdownMenuLabel>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => setManaging(svc)}><Pencil /> Edit departments & checklist</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setManaging(svc)}><Pencil /> Edit departments, checklist & fields</DropdownMenuItem>
                   <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(svc)}><Trash2 /> Delete service</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -361,7 +385,7 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
         onConfirm={() => { if (removing) void removeService(removing); }}
       />
       {!offered && !offeredError ? <p className="text-xs text-muted-foreground">Loading services…</p> : null}
-      {isAdmin ? <p className="text-xs text-muted-foreground">Use <MoreVertical className="inline size-3" /> on a service to change its departments and checklist or delete it, or add a <strong>New service</strong>. Deleted services can be restored in <a href="/settings?tab=services" className="text-primary underline-offset-2 hover:underline">Settings → Service types</a>.</p> : null}
+      {isAdmin ? <p className="text-xs text-muted-foreground">Use <MoreVertical className="inline size-3" /> on a service to change its departments, checklist and requirement fields, or delete it, or add a <strong>New service</strong>. Deleted services can be restored in <a href="/settings?tab=services" className="text-primary underline-offset-2 hover:underline">Settings → Service types</a>.</p> : null}
       {value.length ? (
         <ul className="space-y-2">
           {value.map((d, i) => (
@@ -371,6 +395,7 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
               onChange={(next) => onChange(value.map((x) => (x.key === d.key ? next : x)))}
               onRemove={() => remove(d)}
               departments={info(d.serviceType)?.departments}
+              customFields={info(d.serviceType)?.fields}
               errors={errorsFor(errors, prefix, i)}
             />
           ))}

@@ -14,7 +14,7 @@ import type { RequirementDTO } from "@/types/dto";
 import { iso, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { loadVisible, requireFull, touch } from "./client-core";
 import type { ClientRights } from "./client-access";
-import { announceApprovedServices, assertServiceTypesOffered } from "./service-type.service";
+import { announceApprovedServices, assertServiceTypesOffered, customFieldsFor } from "./service-type.service";
 import { oid } from "./scope";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -121,13 +121,21 @@ async function readOne(user: CurrentUser, clientId: string, requirementId: strin
 /* Validation                                                          */
 /* ------------------------------------------------------------------ */
 
-/** Parses a batch; on failure reports every problem as `<prefix>.<index>.<field>` so the form can place it. */
-function parseAll(items: Input[], prefix: string, existing: Map<string, any> = new Map()): NormalizedRequirement[] {
+/**
+ * Parses a batch; on failure reports every problem as `<prefix>.<index>.<field>` so the form can place it.
+ * Each service's custom fields (Settings → Service types) are validated with it.
+ */
+async function parseAll(items: Input[], prefix: string, existing: Map<string, any> = new Map()): Promise<NormalizedRequirement[]> {
   const errors: Record<string, string> = {};
   const out: NormalizedRequirement[] = [];
+  const fields = await customFieldsFor(items.map((i) => String(i?.serviceType ?? "")));
   items.forEach((raw, i) => {
     const prior = raw.id ? existing.get(String(raw.id)) : null;
-    const r = parseRequirement(raw, { existingEntryDate: (prior?.config?.entryDate as string | undefined) ?? null });
+    const r = parseRequirement(raw, {
+      existingEntryDate: (prior?.config?.entryDate as string | undefined) ?? null,
+      existingConfig: prior?.config ?? null,
+      fields: fields.get(String(raw?.serviceType ?? "")) ?? [],
+    });
     if (r.ok) out.push(r.value);
     else for (const [k, m] of Object.entries(r.errors)) errors[`${prefix}.${i}.${k}`] = m;
   });
@@ -212,7 +220,7 @@ export async function addRequirement(user: CurrentUser, clientId: string, input:
   requireWrite(rights);
   if (client.status === "ARCHIVED") throw unprocessable("Reactivate this client before changing requirements.");
   if (client.status === "ARCHIVED") throw unprocessable("This client is archived. Reactivate it to add requirements.");
-  const [item] = parseAll([input], "requirement");
+  const [item] = await parseAll([input], "requirement");
   const ctx: RequirementContext = { actor: user, client, session: undefined };
   const doc = await withTransaction(async (session) => {
     ctx.session = session; ctx.approved = [];
@@ -247,7 +255,7 @@ export async function updateRequirement(user: CurrentUser, clientId: string, req
     agencyFee: input.agencyFee !== undefined ? input.agencyFee : existing.agencyFee,
     config: input.config ? { ...(existing.config ?? {}), ...input.config } : existing.config,
   };
-  const [item] = parseAll([merged], "requirement", new Map([[requirementId, existing]]));
+  const [item] = await parseAll([merged], "requirement", new Map([[requirementId, existing]]));
   const ctx: RequirementContext = { actor: user, client, session: undefined };
   const changes = await withTransaction(async (session) => {
     ctx.session = session; ctx.approved = [];
@@ -306,7 +314,7 @@ export async function syncRequirementsInTransaction(c: RequirementContext, items
   }
   const dupIds = items.map((i) => i.id).filter(Boolean);
   if (new Set(dupIds).size !== dupIds.length) throw unprocessable("A requirement was listed twice", { requirements: "Duplicate requirement" });
-  const parsed = parseAll(items, "requirements", byId);
+  const parsed = await parseAll(items, "requirements", byId);
   const keep = new Set(dupIds.map(String));
   const removed = stored.filter((r) => !keep.has(String(r._id)));
   for (const r of removed) await assertUnlinked(r._id, "removed", c.session);

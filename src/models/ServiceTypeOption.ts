@@ -1,4 +1,5 @@
 import { Schema, type InferSchemaType, type Types } from "mongoose";
+import { CUSTOM_FIELD_TYPES } from "@/lib/clients/custom-fields";
 import { MAX_SERVICE_NAME } from "@/lib/constants";
 import { defineModel } from "./_helpers";
 
@@ -10,6 +11,8 @@ import { defineModel } from "./_helpers";
  *    Requirements store that key, so the key never changes.
  *  - `departments` are the departments that deliver this service. When a client approves the service, and when its
  *    project starts, only these departments' heads (and team leaders) are told, with the `checklist`.
+ *  - `fields` are extra requirement fields Sales fills in for this service (see lib/clients/custom-fields.ts).
+ *    Values live in the requirement's config under `cf_<id>`; the id never changes.
  *  - Deleting only stops it being offered for new requirements (`isActive: false`); requirements and projects that
  *    already use it keep it, and a deleted service can be restored.
  */
@@ -23,6 +26,17 @@ const ServiceTypeOptionSchema = new Schema(
     isActive: { type: Boolean, default: true },
     departments: [{ type: Schema.Types.ObjectId, ref: "Department" }],
     checklist: [{ type: String, trim: true, maxlength: 300 }],
+    fields: [
+      {
+        _id: false,
+        id: { type: String, required: true },
+        label: { type: String, required: true, trim: true, maxlength: 80 },
+        type: { type: String, enum: CUSTOM_FIELD_TYPES, required: true },
+        options: [{ type: String, trim: true, maxlength: 80 }],
+        required: { type: Boolean, default: false },
+        help: { type: String, trim: true, default: "", maxlength: 200 },
+      },
+    ],
     order: { type: Number, default: 100 },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

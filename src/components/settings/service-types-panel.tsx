@@ -22,6 +22,7 @@ import { MAX_SERVICE_NAME } from "@/lib/constants";
 import { api, ApiClientError, fetcher } from "@/lib/http";
 import { cn } from "@/lib/utils";
 import type { ServiceTypeDTO } from "@/types/service-type";
+import { CustomFieldsEditor, fieldDraftsToDefs, toFieldDrafts, type FieldDraft } from "./custom-fields-editor";
 
 const KEY = "/api/service-types?all=1";
 
@@ -58,12 +59,12 @@ export function ServiceTypesPanel() {
       ) : null}
       <Panel
         title="Service types"
-        description="Services offered on client requirements. Only the departments listed for a service receive its notifications and checklist."
+        description="Services offered on client requirements. Only the departments listed for a service receive its notifications and checklist. Custom fields appear under the service when Sales adds it to a client."
         action={<Button size="sm" onClick={() => setEditing("new")}><Plus /> Add service</Button>}
       >
-        {error ? <ErrorState message={error.message} onRetry={() => mutate()} /> : isLoading ? <TableSkeleton rows={6} cols={4} /> : !data?.length ? <EmptyState title="No services yet" className="py-10" /> : (
+        {error ? <ErrorState message={error.message} onRetry={() => mutate()} /> : isLoading ? <TableSkeleton rows={6} cols={5} /> : !data?.length ? <EmptyState title="No services yet" className="py-10" /> : (
           <Table>
-            <TableHeader><TableRow><TableHead>Service</TableHead><TableHead>Delivered by</TableHead><TableHead>Default checklist</TableHead><TableHead className="text-right">In use</TableHead><TableHead className="w-48" /></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>Service</TableHead><TableHead>Delivered by</TableHead><TableHead>Default checklist</TableHead><TableHead>Requirement fields</TableHead><TableHead className="text-right">In use</TableHead><TableHead className="w-48" /></TableRow></TableHeader>
             <TableBody>{data.map((s) => (
               <TableRow key={s.id} className={cn(!s.isActive && "opacity-60")}>
                 <TableCell className="align-top">
@@ -74,6 +75,14 @@ export function ServiceTypesPanel() {
                   {s.departments.length ? <span className="flex flex-wrap gap-1">{s.departments.map((d) => <span key={d.id} className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs"><span className="size-1.5 rounded-full" style={{ background: d.color }} />{d.name}</span>)}</span> : <span className="text-xs text-amber-700 dark:text-amber-300">No department</span>}
                 </TableCell>
                 <TableCell className="max-w-80 align-top text-xs text-muted-foreground">{s.checklist.length ? <ol className="list-decimal space-y-0.5 pl-4">{s.checklist.slice(0, 4).map((c) => <li key={c}>{c}</li>)}{s.checklist.length > 4 ? <li className="list-none">+{s.checklist.length - 4} more</li> : null}</ol> : "—"}</TableCell>
+                <TableCell className="max-w-64 align-top text-xs">
+                  {s.fields.length ? (
+                    <span className="flex flex-wrap gap-1">
+                      {s.fields.slice(0, 5).map((f) => <span key={f.id} className="rounded-full border px-2 py-0.5">{f.label}{f.required ? <span className="text-destructive"> *</span> : null}</span>)}
+                      {s.fields.length > 5 ? <span className="px-1 py-0.5 text-muted-foreground">+{s.fields.length - 5} more</span> : null}
+                    </span>
+                  ) : <span className="text-muted-foreground">Standard only</span>}
+                </TableCell>
                 <TableCell className="text-right align-top tabular">{s.usage ?? 0}</TableCell>
                 <TableCell className="text-right align-top">
                   {s.isActive ? (
@@ -102,12 +111,14 @@ export function ServiceTypesPanel() {
   );
 }
 
-/** Add a service, or change which departments deliver it and its checklist. Also used in the client requirements editor. */
+/** Add a service, or change which departments deliver it, its checklist and its requirement fields. Also used in the client requirements editor. */
 export function ServiceDialog({ service, onClose, onSaved }: { service: ServiceTypeDTO | null; onClose: () => void; onSaved: () => void }) {
   const { data: departments } = useDepartmentOptions();
   const [name, setName] = useState(service?.name ?? "");
   const [picked, setPicked] = useState<string[]>(service?.departments.map((d) => d.id) ?? []);
   const [checklist, setChecklist] = useState((service?.checklist ?? []).join("\n"));
+  const [fields, setFields] = useState<FieldDraft[]>(() => toFieldDrafts(service?.fields));
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const toggle = (id: string, on: boolean) => setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)));
@@ -115,20 +126,23 @@ export function ServiceDialog({ service, onClose, onSaved }: { service: ServiceT
   async function save() {
     const items = checklist.split("\n").map((l) => l.trim()).filter(Boolean);
     if (!service && name.trim().length < 2) { setErrors({ name: "Enter at least 2 characters" }); return; }
-    setBusy(true); setErrors({});
+    const defs = fieldDraftsToDefs(fields);
+    if (!defs.ok) { setFieldErrors(defs.errors); toast.error("Some requirement fields need attention"); return; }
+    setBusy(true); setErrors({}); setFieldErrors({});
     try {
-      if (service) await api(`/api/service-types/${service.id}`, { method: "PATCH", body: { departments: picked, checklist: items } });
-      else await api("/api/service-types", { method: "POST", body: { name: name.trim(), departments: picked, checklist: items } });
+      const body = { departments: picked, checklist: items, fields: defs.fields };
+      if (service) await api(`/api/service-types/${service.id}`, { method: "PATCH", body });
+      else await api("/api/service-types", { method: "POST", body: { name: name.trim(), ...body } });
       toast.success(service ? `${service.name} updated` : "Service added");
       onSaved();
     } catch (err) {
-      if (err instanceof ApiClientError) { setErrors(err.fieldErrors ?? {}); toast.error(err.message); } else toast.error("Couldn't save the service");
+      if (err instanceof ApiClientError) { setErrors(err.fieldErrors ?? {}); setFieldErrors(err.fieldErrors ?? {}); toast.error(err.message); } else toast.error("Couldn't save the service");
     } finally { setBusy(false); }
   }
 
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{service ? `Edit ${service.name}` : "Add a service"}</DialogTitle>
           <DialogDescription>Only the departments you tick receive this service&apos;s notifications and checklist.{service ? " The name can't change, because requirements already carry it." : ""}</DialogDescription>
@@ -152,6 +166,17 @@ export function ServiceDialog({ service, onClose, onSaved }: { service: ServiceT
           <FormRow label="Default checklist (one item per line)" htmlFor="st-checklist" error={errors.checklist} description="Sent to those departments with the notification.">
             <Textarea id="st-checklist" rows={6} value={checklist} onChange={(e) => setChecklist(e.target.value)} placeholder={"Brief confirmed\nFirst draft\nClient approval\nDelivery"} />
           </FormRow>
+          <section aria-labelledby="st-fields" className="space-y-2 border-t pt-4">
+            <div>
+              <h3 id="st-fields" className="text-sm font-medium">Requirement fields</h3>
+              <p className="text-xs text-muted-foreground">
+                Extra fields Sales fills in when they add this service to a client, shown after the standard fields.
+                Renaming a field keeps what was already recorded; deleting one hides it but keeps old answers.
+              </p>
+            </div>
+            {fieldErrors.fields ? <p className="text-xs text-destructive">{fieldErrors.fields}</p> : null}
+            <CustomFieldsEditor value={fields} onChange={setFields} errors={fieldErrors} disabled={busy} />
+          </section>
         </div>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>

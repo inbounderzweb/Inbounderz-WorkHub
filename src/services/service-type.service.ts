@@ -4,6 +4,7 @@ import { conflict, forbidden, notFound, unprocessable } from "@/lib/api";
 import { recordAudit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { CUSTOM_SERVICE_PREFIX, SERVICE_LABELS, SERVICE_SHORT_LABELS, SERVICE_TYPES, serviceLabel, type BuiltinServiceType } from "@/lib/constants";
+import type { CustomFieldDef } from "@/lib/clients/custom-fields";
 import { ClientServiceRequirement, Department, ServiceTypeOption } from "@/models";
 import type { ServiceTypeDTO } from "@/types/service-type";
 import { oid } from "./scope";
@@ -41,6 +42,9 @@ const DEFAULTS: Record<BuiltinServiceType, { departments: RegExp[]; checklist: s
   QUICK_WORK: { departments: [], checklist: ["Brief confirmed", "Work delivered", "Client approval"] },
 };
 
+const toFields = (rows: any[] | undefined): CustomFieldDef[] =>
+  (rows ?? []).map((f) => ({ id: f.id, label: f.label, type: f.type, options: f.options ?? [], required: !!f.required, help: f.help ?? "" }));
+
 const toDTO = (o: any, usage?: number): ServiceTypeDTO => ({
   id: String(o._id),
   type: o.key,
@@ -49,6 +53,7 @@ const toDTO = (o: any, usage?: number): ServiceTypeDTO => ({
   isActive: o.isActive !== false,
   departments: (o.departments ?? []).filter((d: any) => d?._id).map((d: any) => ({ id: String(d._id), name: d.name, color: d.color ?? "#16a34a" })),
   checklist: o.checklist ?? [],
+  fields: toFields(o.fields),
   ...(usage !== undefined ? { usage } : {}),
 });
 
@@ -91,7 +96,7 @@ export async function listServiceTypes(opts: { all?: boolean } = {}): Promise<Se
   return rows.map((r) => toDTO(r, by.get(r.key) ?? 0));
 }
 
-type Input = { name?: string; departments?: string[]; checklist?: string[] };
+type Input = { name?: string; departments?: string[]; checklist?: string[]; fields?: CustomFieldDef[] };
 
 async function validDepartments(ids: string[]) {
   const unique = [...new Set(ids)];
@@ -113,13 +118,13 @@ export async function createServiceType(user: CurrentUser, input: Required<Pick<
   if (existing || builtin.some((b) => b.toLowerCase() === nameKey)) throw conflict("A service type with this name already exists", { name: "Already exists" });
   const created = await ServiceTypeOption.create({
     key: `${CUSTOM_SERVICE_PREFIX}${name}`, name, nameKey, isDefault: false, isActive: true,
-    departments: await validDepartments(input.departments ?? []), checklist: cleanChecklist(input.checklist), createdBy: user.id,
+    departments: await validDepartments(input.departments ?? []), checklist: cleanChecklist(input.checklist), fields: input.fields ?? [], createdBy: user.id,
   });
   await recordAudit({ actorId: user.id, action: "service_type.create", entityType: "ServiceType", entityId: created._id, summary: `Added service type ${name}` });
   return toDTO(await ServiceTypeOption.findById(created._id).populate("departments", "name color").lean());
 }
 
-/** Departments and checklist can always change. The name is fixed: requirements already carry it. */
+/** Departments, checklist and custom fields can always change. The name is fixed: requirements already carry it. */
 export async function updateServiceType(user: CurrentUser, id: string, input: Input & { isActive?: boolean }): Promise<ServiceTypeDTO> {
   requireAdmin(user);
   const row: any = await ServiceTypeOption.findById(id).populate("departments", "name").lean();
@@ -132,6 +137,11 @@ export async function updateServiceType(user: CurrentUser, id: string, input: In
     changes.departments = { from: (row.departments ?? []).map((d: any) => d.name), to: names.map((d) => d.name) };
   }
   if (input.checklist) { set.checklist = cleanChecklist(input.checklist); changes.checklist = { from: row.checklist, to: set.checklist }; }
+  if (input.fields) {
+    const label = (list: CustomFieldDef[]) => list.map((f) => `${f.label} (${f.type}${f.required ? ", required" : ""})`);
+    set.fields = input.fields;
+    changes.fields = { from: label(toFields(row.fields)), to: label(input.fields) };
+  }
   if (input.isActive !== undefined && input.isActive !== (row.isActive !== false)) { set.isActive = input.isActive; changes.status = { from: row.isActive === false ? "deleted" : "active", to: input.isActive ? "active" : "deleted" }; }
   await ServiceTypeOption.updateOne({ _id: row._id }, { $set: set });
   await recordAudit({
@@ -161,6 +171,16 @@ export async function assertServiceTypesOffered(types: string[]) {
     const found = await ServiceTypeOption.exists({ key: type, isActive: true });
     if (!found) throw unprocessable(`The service "${serviceLabel(type)}" is no longer offered`, { requirements: "Service no longer offered" });
   }
+}
+
+/**
+ * The custom fields of each ACTIVE service, for validating requirements. A deleted service isn't offered, so its
+ * fields aren't enforced: requirements that use it keep their values as they are. Read outside any transaction.
+ */
+export async function customFieldsFor(types: string[]): Promise<Map<string, CustomFieldDef[]>> {
+  await ensureServiceTypes();
+  const rows: any[] = await ServiceTypeOption.find({ key: { $in: [...new Set(types)] }, isActive: true }).select("key fields").lean();
+  return new Map(rows.map((r) => [r.key, toFields(r.fields)]));
 }
 
 /* ------------------------------------------------------------------ */

@@ -25,6 +25,7 @@
     "test:clients-rules": "tsx scripts/test-clients-rules.ts",
     "test:clients": "node scripts/test-clients.mjs",
     "test:requirements-rules": "tsx scripts/test-requirements-rules.ts",
+    "test:custom-fields": "tsx scripts/test-custom-fields.ts",
     "test:handover": "node scripts/test-handover.mjs",
     "test:department-workflow": "tsx scripts/test-department-workflow.ts",
     "test:department-modules": "tsx scripts/test-department-modules.ts",

@@ -18,6 +18,7 @@ import {
   type RequirementStatus,
   type ServiceType,
 } from "@/lib/constants";
+import { customFieldKey, defaultCustomValues, displayCustomValue, missingRequired, parseCustomValues, type CustomFieldDef } from "./custom-fields";
 
 export const SOCIAL_PLATFORMS = ["Instagram", "Facebook", "LinkedIn", "X (Twitter)", "YouTube", "Pinterest", "Snapchat", "WhatsApp", "Other"] as const;
 export const VIDEO_PLATFORMS = [...SOCIAL_PLATFORMS, "TV / OTT", "Website"] as const;
@@ -138,11 +139,11 @@ const schemaFor = (type: ServiceType) => (isCustomService(type) ? CUSTOM_CONFIG_
 export type RequirementConfig = Record<string, unknown>;
 
 /** A starting config for a service: what the form shows when the card is first opened. */
-export function defaultConfig(type: ServiceType): RequirementConfig {
-  const base: Record<string, unknown> = {};
-  if (type === "QUICK_WORK") return { title: "", description: "", entryDate: null, deadline: null, maxHours: null, priority: "MEDIUM", additional: "" };
+export function defaultConfig(type: ServiceType, fields: readonly CustomFieldDef[] = []): RequirementConfig {
+  const custom = defaultCustomValues(fields);
+  if (type === "QUICK_WORK") return { title: "", description: "", entryDate: null, deadline: null, maxHours: null, priority: "MEDIUM", additional: "", ...custom };
   const parsed = schemaFor(type).safeParse({});
-  return parsed.success ? (parsed.data as RequirementConfig) : base;
+  return { ...(parsed.success ? (parsed.data as RequirementConfig) : {}), ...custom };
 }
 
 /* ------------------------------ Whole requirement ------------------------------ */
@@ -188,10 +189,12 @@ const num = (v: unknown) => (typeof v === "number" ? v : 0);
 const joined = (items: unknown) => (Array.isArray(items) ? (items as string[]).join(", ") : "");
 
 /** Checks a config's completeness for a status that needs it. Returns { "config.field": message }. */
-function stageErrors(type: ServiceType, c: RequirementConfig, status: RequirementStatus, amounts: Record<string, number | null>): Record<string, string> {
+function stageErrors(type: ServiceType, c: RequirementConfig, status: RequirementStatus, amounts: Record<string, number | null>, fields: readonly CustomFieldDef[] = []): Record<string, string> {
   const errors: Record<string, string> = {};
   if (status === "INTERESTED" || status === "NOT_PROCEEDING") return errors;
-  if (isCustomService(type) && !c.description) errors["config.description"] = "Describe the scope";
+  // An added service with its own fields is described by them; without any, the description is its scope.
+  if (isCustomService(type) && !fields.length && !c.description) errors["config.description"] = "Describe the scope";
+  Object.assign(errors, missingRequired(fields, c));
   switch (type) {
     case "SMM":
       if (!["posters", "videos", "microDramas", "campaigns", "youtubeVideos"].some((k) => num(c[k]) > 0)) errors["config.posters"] = "Enter at least one quantity";
@@ -231,7 +234,7 @@ function stageErrors(type: ServiceType, c: RequirementConfig, status: Requiremen
 }
 
 /** Plain-language one-liner for lists and notifications. */
-export function summarizeRequirement(type: ServiceType, c: RequirementConfig): string {
+export function summarizeRequirement(type: ServiceType, c: RequirementConfig, fields: readonly CustomFieldDef[] = []): string {
   const parts: string[] = [];
   const q = (n: unknown, label: string) => (num(n) > 0 ? parts.push(`${num(n)} ${label}`) : null);
   if (isCustomService(type) && c.description) parts.push(String(c.description).split("\n")[0]);
@@ -274,6 +277,11 @@ export function summarizeRequirement(type: ServiceType, c: RequirementConfig): s
       if (num(c.maxHours) > 0) parts.push(`≤ ${num(c.maxHours)}h`);
       break;
   }
+  for (const f of fields) {
+    if (f.type === "textarea") continue;
+    const v = displayCustomValue(f, c[customFieldKey(f.id)]);
+    if (v) parts.push(f.type === "checkbox" ? f.label : `${f.label}: ${v}`);
+  }
   return parts.join(" · ").slice(0, 400);
 }
 
@@ -284,23 +292,37 @@ export type ParseResult = { ok: true; value: NormalizedRequirement } | { ok: fal
  * amounts a service can't carry are cleared, and `entryDate` is kept from the stored value (or set
  * to today) rather than trusted from the client.
  */
-export function parseRequirement(raw: unknown, opts: { existingEntryDate?: string | null; today?: string } = {}): ParseResult {
+export function parseRequirement(
+  raw: unknown,
+  opts: {
+    existingEntryDate?: string | null;
+    today?: string;
+    /** The service's custom fields (Settings → Service types). */
+    fields?: readonly CustomFieldDef[];
+    /** The stored config, when updating: keeps options that were later removed from a field valid. */
+    existingConfig?: RequirementConfig | null;
+  } = {}
+): ParseResult {
   const base = requirementInputSchema.safeParse(raw);
   if (!base.success) return { ok: false, errors: flattenIssues(base.error.issues) };
   const v = base.data;
+  const fields = opts.fields ?? [];
   const cfg = schemaFor(v.serviceType).safeParse(v.config);
-  if (!cfg.success) return { ok: false, errors: prefixConfig(flattenIssues(cfg.error.issues)) };
-  const config = { ...(cfg.data as RequirementConfig) };
+  const custom = parseCustomValues(fields, v.config, opts.existingConfig ?? {});
+  if (!cfg.success || Object.keys(custom.errors).length) {
+    return { ok: false, errors: { ...(cfg.success ? {} : prefixConfig(flattenIssues(cfg.error.issues))), ...custom.errors } };
+  }
+  const config = { ...(cfg.data as RequirementConfig), ...custom.values };
   if (v.serviceType === "QUICK_WORK") config.entryDate = opts.existingEntryDate || opts.today || new Date().toISOString().slice(0, 10);
 
   const allowed = amountsFor(v.serviceType);
   const amounts = Object.fromEntries(AMOUNT_KEYS.map((k) => [k, allowed.includes(k) ? (v[k] as number | null) : null])) as Record<(typeof AMOUNT_KEYS)[number], number | null>;
-  const errors = stageErrors(v.serviceType, config, v.status, amounts);
+  const errors = stageErrors(v.serviceType, config, v.status, amounts, fields);
   if (v.serviceType === "QUICK_WORK" && config.deadline && config.entryDate && String(config.deadline) < String(config.entryDate)) errors["config.deadline"] = "The deadline cannot be before the entry date";
   if (Object.keys(errors).length) return { ok: false, errors };
   return {
     ok: true,
-    value: { serviceType: v.serviceType, status: v.status, currency: v.currency, ...amounts, config, summary: summarizeRequirement(v.serviceType, config) },
+    value: { serviceType: v.serviceType, status: v.status, currency: v.currency, ...amounts, config, summary: summarizeRequirement(v.serviceType, config, fields) },
   };
 }
 
@@ -322,7 +344,7 @@ export function amountLines(r: { serviceType: ServiceType; proposedBudget: numbe
 
 /* ------------------------------ Field catalogue (form and display) ------------------------------ */
 
-export type FieldKind = "count" | "flag" | "text" | "longtext" | "select" | "multi" | "tags" | "date" | "number" | "auto-date";
+export type FieldKind = "count" | "flag" | "text" | "longtext" | "select" | "radio" | "multi" | "tags" | "date" | "number" | "auto-date";
 export type FieldSpec = {
   key: string;
   label: string;
@@ -406,7 +428,33 @@ const BUILTIN_FIELDS: Record<BuiltinServiceType, FieldSpec[]> = {
 };
 
 const CUSTOM_FIELDS: FieldSpec[] = [{ key: "description", label: "Description / scope", kind: "longtext", wide: true }, additional];
-export const fieldsFor = (type: ServiceType) => (isCustomService(type) ? CUSTOM_FIELDS : BUILTIN_FIELDS[type]);
+/** The standard fields of a service. */
+const standardFields = (type: ServiceType) => (isCustomService(type) ? CUSTOM_FIELDS : BUILTIN_FIELDS[type]);
+
+const CUSTOM_KIND: Record<CustomFieldDef["type"], FieldKind> = {
+  text: "text", textarea: "longtext", number: "number", checkbox: "flag", checkboxes: "multi", dropdown: "select", radio: "radio", date: "date",
+};
+/** A custom field as a form field. */
+export const customFieldSpec = (f: CustomFieldDef): FieldSpec => ({
+  key: customFieldKey(f.id),
+  label: f.label,
+  kind: CUSTOM_KIND[f.type],
+  options: f.options.length ? opts(f.options) : undefined,
+  required: f.required,
+  hint: f.help || undefined,
+  wide: f.type === "textarea" || f.type === "checkboxes" || f.type === "radio" || f.type === "checkbox",
+});
+
+/**
+ * Every field of a service: its standard fields, then the custom fields the Super Admin added, with
+ * "Additional requirements" kept last.
+ */
+export function fieldsFor(type: ServiceType, custom: readonly CustomFieldDef[] = []): FieldSpec[] {
+  const standard = standardFields(type);
+  if (!custom.length) return standard;
+  const last = standard.filter((f) => f.key === "additional");
+  return [...standard.filter((f) => f.key !== "additional"), ...custom.map(customFieldSpec), ...last];
+}
 
 /** Label for the single budget a service carries (or the two SEM amounts). */
 const BUILTIN_BUDGET_LABELS: Record<BuiltinServiceType, string> = {
@@ -420,13 +468,13 @@ const BUILTIN_BUDGET_LABELS: Record<BuiltinServiceType, string> = {
 export const budgetLabelFor = (type: ServiceType) => (isCustomService(type) ? "Proposed budget" : BUILTIN_BUDGET_LABELS[type]);
 
 /** Non-empty configuration as label/value rows for display. */
-export function configRows(type: ServiceType, config: RequirementConfig): { label: string; value: string }[] {
+export function configRows(type: ServiceType, config: RequirementConfig, custom: readonly CustomFieldDef[] = []): { label: string; value: string }[] {
   const rows: { label: string; value: string }[] = [];
-  for (const f of fieldsFor(type)) {
+  for (const f of fieldsFor(type, custom)) {
     const v = config?.[f.key];
     if (f.kind === "flag") { if (v) rows.push({ label: f.group ? `${f.group}: ${f.label}` : f.label, value: "Yes" }); continue; }
     if (v === null || v === undefined || v === "" || v === 0 || (Array.isArray(v) && !v.length)) continue;
-    const display = Array.isArray(v) ? v.join(", ") : f.kind === "select" ? f.options?.find((o) => o.value === v)?.label ?? String(v) : String(v);
+    const display = Array.isArray(v) ? v.join(", ") : f.kind === "select" || f.kind === "radio" ? f.options?.find((o) => o.value === v)?.label ?? String(v) : String(v);
     rows.push({ label: f.label, value: display });
   }
   return rows;

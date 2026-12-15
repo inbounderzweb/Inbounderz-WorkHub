@@ -326,7 +326,7 @@ export async function createClient(user: CurrentUser, input: CreateInput): Promi
   if (input.status === "ARCHIVED") throw unprocessable("A new client cannot be archived", { status: "Choose another status" });
   const owner = await resolveOwner(user, input.salesOwner || null);
   const projectManager = await resolveProjectManager(input.projectManager || null);
-  const requirements = prepareNewRequirements(input.requirements);
+  const requirements = await prepareNewRequirements(input.requirements);
   const hits = await findDuplicates(input);
   const policy = await enforceDuplicatePolicy(user, hits, input);
 
