@@ -215,7 +215,24 @@ export function RequirementFields({ draft, onChange, errors, disabled, idPrefix 
 
 /* ------------------------------ Card and editor ------------------------------ */
 
-function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onRemove, errors, disabled }: { idPrefix: string; draft: RequirementDraft; index: number; open: boolean; onToggle: () => void; onChange: (d: RequirementDraft) => void; onRemove: () => void; errors: Record<string, string>; disabled?: boolean }) {
+type DeptChip = { id: string; name: string; color: string };
+
+/** The departments that deliver a service, as coloured chips: this is what the Project Manager and the teams work from. */
+function DepartmentChips({ departments, className }: { departments: DeptChip[]; className?: string }) {
+  if (!departments.length) return <span className={cn("text-[11px] text-muted-foreground", className)}>No department set</span>;
+  return (
+    <span className={cn("flex flex-wrap gap-1", className)}>
+      {departments.map((d) => (
+        <span key={d.id} title={d.name} className="inline-flex max-w-full items-center gap-1 rounded-full border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+          <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: d.color }} />
+          <span className="truncate">{d.name}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onRemove, errors, disabled, departments }: { departments?: DeptChip[]; idPrefix: string; draft: RequirementDraft; index: number; open: boolean; onToggle: () => void; onChange: (d: RequirementDraft) => void; onRemove: () => void; errors: Record<string, string>; disabled?: boolean }) {
   const Icon = ICONS[draft.serviceType] ?? Layers;
   const locked = !!draft.lockedBy;
   const summary = summarizeRequirement(draft.serviceType, draft.config);
@@ -232,7 +249,8 @@ function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onR
               {errorCount ? <span className="inline-flex items-center gap-1 text-xs font-normal text-destructive"><TriangleAlert className="size-3" /> {errorCount} to fix</span> : null}
               {locked ? <span className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground"><Lock className="size-3" /> In {draft.lockedBy}</span> : null}
             </span>
-            <span className="block truncate text-xs text-muted-foreground">{[summary, amount].filter(Boolean).join(" · ") || "No details yet"}</span>
+            {departments ? <span className="mt-1 flex flex-wrap items-center gap-1"><span className="text-[11px] text-muted-foreground">Goes to</span><DepartmentChips departments={departments} /></span> : null}
+            <span className="mt-0.5 block truncate text-xs text-muted-foreground">{[summary, amount].filter(Boolean).join(" · ") || "No details yet"}</span>
           </span>
           <ChevronDown className={cn("size-4 shrink-0 transition-transform", open && "rotate-180")} />
         </button>
@@ -304,8 +322,8 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted"><Icon className="size-4" /></span>
               <span className="min-w-0 flex-1 leading-tight">
                 <span className="line-clamp-2 font-medium break-words">{name.replace(isCustomService(t) ? "" : / \(.*\)/, "")}</span>
-                <span className="text-xs text-muted-foreground">{n ? `${n} added · add another` : "Add"}</span>
-                {info(t)?.departments.length ? <span className="block truncate text-[11px] text-muted-foreground" title={`Delivered by ${info(t)!.departments.map((d) => d.name).join(", ")}`}>→ {info(t)!.departments.map((d) => d.name.split(/[ &]/)[0]).join(", ")}</span> : null}
+                <span className="block text-xs text-muted-foreground">{n ? `${n} added · add another` : "Add"}</span>
+                {svc ? <DepartmentChips departments={svc.departments} className="mt-1.5" /> : null}
               </span>
               {isAdmin && svc ? null : <Plus className="size-4 shrink-0 text-muted-foreground" />}
             </button>
@@ -352,6 +370,7 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
               onToggle={() => setOpen((p) => { const n = new Set(p); if (n.has(d.key)) n.delete(d.key); else n.add(d.key); return n; })}
               onChange={(next) => onChange(value.map((x) => (x.key === d.key ? next : x)))}
               onRemove={() => remove(d)}
+              departments={info(d.serviceType)?.departments}
               errors={errorsFor(errors, prefix, i)}
             />
           ))}

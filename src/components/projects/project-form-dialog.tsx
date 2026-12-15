@@ -22,6 +22,7 @@ import { useDepartmentOptions, useEmployeeOptions } from "@/hooks/use-options";
 import { createProjectSchema, type CreateProjectInput } from "@/lib/validations/project";
 import { APPROVAL_MODE_LABELS, APPROVAL_MODES, PROJECT_STATUSES, serviceLabel, serviceShortLabel, TASK_PRIORITIES, humanize, projectStatusLabel } from "@/lib/constants";
 import { statusEditError } from "@/lib/handover";
+import { configRows } from "@/lib/clients/service-requirements";
 import { api, fetcher, qs } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import { hasPermission } from "@/lib/permissions";
@@ -136,8 +137,8 @@ function DepartmentAllocation({
       {onMessage ? (
         <div className="space-y-1 border-b p-3">
           <label htmlFor={`msg-${department.id}`} className="text-xs font-medium">Message for {department.name} <span className="font-normal text-muted-foreground">(optional)</span></label>
-          <Textarea id={`msg-${department.id}`} rows={2} maxLength={1000} value={message ?? ""} onChange={(ev) => onMessage(ev.target.value)} placeholder="e.g. Start the marketing work on 21/11/2026" />
-          <p className="text-[11px] text-muted-foreground">Becomes the instructions on this department&apos;s tasks, and is sent to its head and the people you tick below. Other departments don&apos;t see it.</p>
+          <Textarea id={`msg-${department.id}`} rows={message && message.includes("\n") ? Math.min(8, message.split("\n").length + 1) : 2} maxLength={1000} value={message ?? ""} onChange={(ev) => onMessage(ev.target.value)} placeholder="e.g. Start the marketing work on 21/11/2026" />
+          <p className="text-[11px] text-muted-foreground">{services.length ? "Filled in from the client's service requirements. " : ""}Becomes the instructions on this department&apos;s tasks, and is sent to its head and the people you tick below. Other departments don&apos;t see it.</p>
         </div>
       ) : null}
       {isLoading ? (
@@ -229,6 +230,8 @@ function ProjectFormContents({
 
   // What the last chosen client filled in, so switching clients replaces it without touching your own edits.
   const filled = useRef<Partial<Record<FilledField, string>>>({});
+  /** Department messages the chosen client's requirements filled in (department id → text). */
+  const autoMessages = useRef<Map<string, string>>(new Map());
   const defaultManager = me.role === "PROJECT_MANAGER" ? me.id : "";
 
   function autoFill(field: FilledField, value: string | number | string[] | null) {
@@ -262,6 +265,25 @@ function ProjectFormContents({
         departments: (types.find((t) => t.type === type)?.departments ?? []).filter((d) => activeDepts.some((a) => a.id === d.id)),
       }));
       setNeeds(clientNeeds);
+      // Each department gets the details of the services it delivers as its message: it becomes the instructions
+      // on that department's tasks and is sent to its head and the people allocated from it.
+      const briefs = new Map<string, string[]>();
+      for (const r of live) {
+        const deptIds = clientNeeds.find((n) => n.type === r.serviceType)?.departments.map((d) => d.id) ?? [];
+        if (!deptIds.length) continue;
+        const rows = configRows(r.serviceType, r.config).map((row) => `• ${row.label}: ${row.value}`);
+        const text = [`${serviceLabel(r.serviceType)}${r.summary ? `: ${r.summary}` : ""}`, ...rows].join("\n");
+        for (const id of deptIds) briefs.set(id, [...(briefs.get(id) ?? []), text]);
+      }
+      const auto = new Map([...briefs].map(([id, parts]) => [id, parts.join("\n\n").slice(0, 1000)]));
+      // Keep what the Project Manager typed; replace only what the previous client filled in.
+      const own = ((getValues("departmentMessages") ?? []) as { department: string; message: string }[])
+        .filter((m) => m.message.trim() && autoMessages.current.get(m.department) !== m.message);
+      setValue("departmentMessages", [
+        ...own,
+        ...[...auto].filter(([id]) => !own.some((m) => m.department === id)).map(([department, message]) => ({ department, message })),
+      ]);
+      autoMessages.current = auto;
       const total = live.reduce((sum, r) => sum + (r.proposedBudget ?? 0), 0);
       // Super Admin only: for a Project Manager, switching this would silently hand the project to someone else.
       const managerId = me.role === "SUPER_ADMIN" ? c?.projectManager?.id : undefined;
@@ -433,7 +455,7 @@ function ProjectFormContents({
                 </li>
               ))}
             </ul>
-            <p className="mt-1.5 text-[11px] text-muted-foreground">These departments are ticked for you from the client&apos;s service requirements. Add or remove any you need.</p>
+            <p className="mt-1.5 text-[11px] text-muted-foreground">These departments are ticked for you, and each one&apos;s message below already holds the requirement details for its services. When you create the project they go to that department&apos;s head and the people you allocate, as their task instructions.</p>
           </div>
         ) : null}
         <div className="grid gap-2 sm:grid-cols-2">
