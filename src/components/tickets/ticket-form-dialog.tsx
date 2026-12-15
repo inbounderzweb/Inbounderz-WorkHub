@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,12 +13,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { EmployeePicker, type PickerOption } from "@/components/shared/employee-picker";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DatePicker } from "@/components/shared/date-picker";
 import { FormRow } from "@/components/shared/form-row";
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { useTaskDepartmentOptions } from "@/hooks/use-options";
 import { TASK_PRIORITIES, TICKET_CATEGORIES, humanize } from "@/lib/constants";
-import { api, fetcher, qs } from "@/lib/http";
+import { api, ApiClientError, fetcher, qs } from "@/lib/http";
+import { formatDay } from "@/lib/dates";
 import { handleFormError } from "@/lib/form";
 import { createTicketSchema, type CreateTicketInput } from "@/lib/validations/ticket";
 import { DeliverablesEditor } from "./deliverables-editor";
@@ -50,6 +52,7 @@ export function TicketFormDialog({
   ticket,
   initialTask,
   initialProject,
+  initialValues,
   onSaved,
 }: {
   open: boolean;
@@ -59,27 +62,34 @@ export function TicketFormDialog({
   initialTask?: { id: string; label: string };
   /** Raise the ticket from this project: it is preselected. */
   initialProject?: string;
+  /** Pre-filled text and due date for a new ticket. Must keep the same identity while the dialog is open. */
+  initialValues?: Partial<Pick<CreateTicketInput, "title" | "description" | "dueDate">>;
   onSaved?: (t: Pick<TicketDTO, "id">) => void;
 }) {
   const me = useCurrentUser();
   const isEdit = !!ticket;
   const [linkDraft, setLinkDraft] = useState("");
   const [linkError, setLinkError] = useState<string | null>(null);
-  const form = useForm<CreateTicketInput>({ resolver: zodResolver(createTicketSchema) as never, defaultValues: { ...defaults(ticket), ...(initialProject ? { project: initialProject } : {}), ...(initialTask ? { task: initialTask.id } : {}) } });
+  const [addToCalendar, setAddToCalendar] = useState(false);
+  const { mutate: mutateAny } = useSWRConfig();
+  const form = useForm<CreateTicketInput>({ resolver: zodResolver(createTicketSchema) as never, defaultValues: { ...defaults(ticket), ...initialValues, ...(initialProject ? { project: initialProject } : {}), ...(initialTask ? { task: initialTask.id } : {}) } });
   const { register, handleSubmit, control, formState, reset, setError, setValue } = form;
   const e = formState.errors;
-  const [target, referenceLinks, extraDepartments, projectId] = useWatch({ control, name: ["targetDepartment", "referenceLinks", "additionalDepartments", "project"] });
+  const [target, referenceLinks, extraDepartments, projectId, dueDate] = useWatch({ control, name: ["targetDepartment", "referenceLinks", "additionalDepartments", "project", "dueDate"] });
+  // A ticket raised from a calendar post (which passes initialValues) is on the calendar already.
+  const offerCalendar = !isEdit && !initialTask && !initialValues;
   const extras = extraDepartments ?? [];
   const links = referenceLinks ?? [];
 
   useEffect(() => {
     if (open) {
-      reset({ ...defaults(ticket), ...(initialProject ? { project: initialProject } : {}), ...(initialTask ? { task: initialTask.id } : {}) });
+      reset({ ...defaults(ticket), ...initialValues, ...(initialProject ? { project: initialProject } : {}), ...(initialTask ? { task: initialTask.id } : {}) });
       // eslint-disable-next-line react-hooks/set-state-in-effect -- reset the draft when opening the dialog
       setLinkDraft("");
       setLinkError(null);
+      setAddToCalendar(false);
     }
-  }, [open, ticket, initialTask, initialProject, reset]);
+  }, [open, ticket, initialTask, initialProject, initialValues, reset]);
 
   const { data: allDepartments, isLoading: deptsLoading } = useTaskDepartmentOptions(open);
   const departments = (allDepartments ?? []).filter((d) => d.status === "ACTIVE");
@@ -112,7 +122,20 @@ export function TicketFormDialog({
     setLinkError(null);
   }
 
+  async function putOnCalendar(project: string, ticket: string) {
+    try {
+      const added = await api<{ date: string; merged: boolean }>(`/api/projects/${project}/calendar/from-ticket`, { method: "POST", body: { ticket } });
+      toast.success(added.merged ? `Linked to the post already on ${formatDay(added.date, "d MMM")}` : `Added to the calendar on ${formatDay(added.date, "d MMM")}`);
+      void mutateAny((k) => typeof k === "string" && k.startsWith(`/api/projects/${project}/calendar`));
+    } catch (err) {
+      toast.error(`The ticket was raised but not added to the calendar. ${err instanceof ApiClientError ? err.message : ""}`);
+    }
+  }
+
   async function save(values: CreateTicketInput, draft: boolean) {
+    const onCalendar = offerCalendar && addToCalendar;
+    if (onCalendar && !values.project) return setError("project", { message: "Pick a project to add this to its calendar" });
+    if (onCalendar && !values.dueDate) return setError("dueDate", { message: "Pick the calendar date" }, { shouldFocus: true });
     const body = { ...values, additionalDepartments: values.additionalDepartments ?? [], draft, projectManager: values.projectManager || null, suggestedEmployee: values.suggestedEmployee || null, dueDate: values.dueDate || null, project: values.project || null, task: values.task || null };
     try {
       if (isEdit) {
@@ -127,6 +150,7 @@ export function TicketFormDialog({
         toast.success(draft ? "Draft saved" : `${created.ticketNumber} sent for approval`, {
           description: draft ? undefined : created.projectManager ? `${created.projectManager.name} will review it before anyone is assigned.` : "The target department's Project Managers will review it before anyone is assigned.",
         });
+        if (onCalendar) await putOnCalendar(values.project!, created.id);
         onSaved?.(created);
       }
       onOpenChange(false);
@@ -291,11 +315,20 @@ export function TicketFormDialog({
               </Select>
             )} />
           </FormRow>
-          <FormRow label="Due date (optional)" htmlFor="tk-due" error={e.dueDate?.message}>
+          <FormRow label={addToCalendar ? "Due date" : "Due date (optional)"} htmlFor="tk-due" required={addToCalendar} error={e.dueDate?.message}>
             <Controller control={control} name="dueDate" render={({ field }) => (
               <DatePicker id="tk-due" value={field.value} onChange={field.onChange} placeholder="Pick a due date" invalid={!!e.dueDate} disablePast />
             )} />
           </FormRow>
+          {offerCalendar ? (
+            <label className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm sm:col-span-2">
+              <Checkbox checked={addToCalendar} onCheckedChange={(v) => setAddToCalendar(v === true)} />
+              <span className="font-medium">Add to calendar</span>
+              <span className="text-xs text-muted-foreground">
+                {!addToCalendar ? "Shows this ticket on the project calendar" : !projectId ? "Pick a project above" : !dueDate ? "Pick a due date: that's the day it appears on" : `Will appear on ${formatDay(dueDate, "EEEE, d MMMM")}`}
+              </span>
+            </label>
+          ) : null}
           <FormRow
             label="Suggested employee (optional)"
             htmlFor="tk-suggest"

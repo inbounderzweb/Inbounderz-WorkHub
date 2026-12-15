@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Check, ChevronDown, Clock, GripVertical, ListTodo, Pencil, Plus, Search, Trash2 } from "lucide-react";
-import { useCurrentUser } from "@/components/providers/user-provider";
+import { Check, ChevronDown, Clock, GripVertical, ListTodo, Pencil, Plus, Search, Ticket, Trash2 } from "lucide-react";
+import { useCan, useCurrentUser } from "@/components/providers/user-provider";
+import { TicketStatusBadge } from "@/components/shared/badges";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CONTENT_STATUS_LABELS, OPEN_CONTENT_STATUSES, PLATFORM_LABELS, shiftDay } from "@/lib/content-calendar";
@@ -40,12 +41,14 @@ type Props = {
   onEdit: (post: ContentItemDTO) => void;
   onDelete: (post: ContentItemDTO) => void;
   onPosted: (post: ContentItemDTO) => void;
+  onRaiseTicket: (post: ContentItemDTO) => void;
   onDragStart: (e: React.DragEvent, post: ContentItemDTO) => void;
   onDragEnd: () => void;
 };
 
 /** Everything on one day. Stays the same height however much there is: the list scrolls. */
-export function CalendarDayPanel({ date, today, posts, tasks, canCreate, onAdd, onEdit, onDelete, onPosted, onDragStart, onDragEnd }: Props) {
+export function CalendarDayPanel({ date, today, posts, tasks, canCreate, onAdd, onEdit, onDelete, onPosted, onRaiseTicket, onDragStart, onDragEnd }: Props) {
+  const canRaiseTicket = useCan("ticket:create");
   const me = useCurrentUser();
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<string | null>(null);
@@ -107,9 +110,18 @@ export function CalendarDayPanel({ date, today, posts, tasks, canCreate, onAdd, 
                   </div>
                   {i.createdBy ? <p className="text-xs text-muted-foreground">Added by {i.createdBy.id === me.id ? "you" : i.createdBy.name}</p> : null}
                   {i.notes ? <p className="text-xs whitespace-pre-wrap text-muted-foreground">{i.notes}</p> : null}
+                  {i.ticket ? (
+                    <Link href={`/tickets/${i.ticket.id}`} className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs hover:bg-muted/50">
+                      <Ticket className="size-4 text-muted-foreground" />
+                      <span className="font-mono font-medium">{i.ticket.ticketNumber}</span>
+                      <TicketStatusBadge status={i.ticket.status} />
+                      <span className="text-muted-foreground">{i.ticket.assignee ? `Assigned to ${i.ticket.assignee.name}` : "Not assigned yet"}</span>
+                    </Link>
+                  ) : null}
                   {i.can.edit ? (
                     <div className="flex flex-wrap gap-1.5">
                       {OPEN_CONTENT_STATUSES.includes(i.status) ? <Button size="sm" variant="outline" onClick={() => onPosted(i)}><Check /> Posted</Button> : null}
+                      {canRaiseTicket && OPEN_CONTENT_STATUSES.includes(i.status) && (!i.ticket || i.ticket.status === "REJECTED" || i.ticket.status === "CANCELLED") ? <Button size="sm" variant="outline" onClick={() => onRaiseTicket(i)}><Ticket /> Raise ticket</Button> : null}
                       <Button size="sm" variant="ghost" onClick={() => onEdit(i)}><Pencil /> Edit</Button>
                       {i.can.delete ? <Button size="sm" variant="ghost" className="text-destructive" onClick={() => onDelete(i)}><Trash2 /> Delete</Button> : null}
                     </div>

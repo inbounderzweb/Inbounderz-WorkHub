@@ -23,6 +23,8 @@ const ContentItemSchema = new Schema(
     important: { type: Boolean, default: false },
     postedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    /** The ticket raised to get this post made, if any. */
+    ticket: { type: Schema.Types.ObjectId, ref: "Ticket", default: null },
     /** "<user>:<kind>:<date>" for each bell notification already sent, so each is sent once. */
     remindersSent: { type: [String], default: [] },
   },

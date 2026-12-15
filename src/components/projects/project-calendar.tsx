@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import type { ContentItemDTO, ProjectCalendarDTO } from "@/types/content-calendar";
 import { CalendarDayPanel, tone } from "./calendar-day-panel";
 import { ContentPostDialog } from "./content-post-dialog";
+import { PostTicketDialog, type PostForTicket } from "./post-ticket-dialog";
 
 const key = (d: Date) => format(d, "yyyy-MM-dd");
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -44,6 +45,7 @@ export function ProjectCalendar({ projectId }: { projectId: string }) {
   const [selected, setSelected] = useState(today);
   const [editing, setEditing] = useState<{ post: ContentItemDTO | null } | null>(null);
   const [deleting, setDeleting] = useState<ContentItemDTO | null>(null);
+  const [ticketFor, setTicketFor] = useState<PostForTicket | null>(null);
   const { data, error, mutate } = useSWR<ProjectCalendarDTO>(`/api/projects/${projectId}/calendar${qs({ month: format(month, "yyyy-MM"), today })}`, fetcher, { keepPreviousData: true, revalidateOnFocus: true });
 
   const [dragging, setDragging] = useState<Drag | null>(null);
@@ -197,11 +199,12 @@ export function ProjectCalendar({ projectId }: { projectId: string }) {
 
         {/* Keyed by day, so the search and the opened row reset when another day is picked. */}
         <CalendarDayPanel key={selected} date={selected} today={today} posts={posts} tasks={tasks} canCreate={data.can.create}
-          onAdd={() => setEditing({ post: null })} onEdit={(post) => setEditing({ post })} onDelete={setDeleting} onPosted={(post) => void markPosted(post)}
+          onAdd={() => setEditing({ post: null })} onEdit={(post) => setEditing({ post })} onDelete={setDeleting} onPosted={(post) => void markPosted(post)} onRaiseTicket={setTicketFor}
           onDragStart={startDrag} onDragEnd={endDrag} />
       </div>
 
-      {editing ? <ContentPostDialog projectId={projectId} post={editing.post} date={selected} people={data.people} onClose={() => setEditing(null)} onSaved={() => void mutate()} /> : null}
+      {editing ? <ContentPostDialog projectId={projectId} post={editing.post} date={selected} people={data.people} onClose={() => setEditing(null)} onSaved={(raise) => { void mutate(); if (raise) setTicketFor(raise); }} /> : null}
+      {ticketFor ? <PostTicketDialog projectId={projectId} post={ticketFor} onClose={() => setTicketFor(null)} onLinked={() => void mutate()} /> : null}
       <ConfirmDialog
         open={!!pendingMove}
         onOpenChange={(o) => !o && setPendingMove(null)}

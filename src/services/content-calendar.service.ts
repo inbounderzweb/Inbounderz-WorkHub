@@ -4,12 +4,12 @@ import type { CurrentUser } from "@/lib/auth/current-user";
 import { forbidden, notFound, unprocessable } from "@/lib/api";
 import { recordAudit } from "@/lib/audit";
 import { OPEN_CONTENT_STATUSES, reminderKind, shiftDay, type ContentPlatform, type ContentStatus } from "@/lib/content-calendar";
-import type { TaskStatus } from "@/lib/constants";
+import type { TaskStatus, TicketStatus } from "@/lib/constants";
 import { notify } from "@/lib/notify";
 import { formatDay } from "@/lib/dates";
 import { hasPermission } from "@/lib/permissions";
 import type { createContentSchema, updateContentSchema } from "@/lib/validations/content-calendar";
-import { ContentItem, Notification, Project, ProjectMember, Task, User } from "@/models";
+import { ContentItem, Notification, Project, ProjectMember, Task, Ticket, User } from "@/models";
 import type { ContentItemDTO, MyPostDTO, ProjectCalendarDTO, ReminderDTO } from "@/types/content-calendar";
 import type { NotificationDTO } from "@/types/dto";
 import { accessContext, canManageProject, canViewProject, projectVisibilityFilter, taskVisibilityFilter } from "./access";
@@ -58,11 +58,14 @@ function toDTO(i: any, user: CurrentUser, access: Pick<Open, "manage" | "writabl
     status: i.status as ContentStatus,
     important: !!i.important,
     createdBy: toUserRef(i.createdBy),
+    ticket: i.ticket?.ticketNumber ? { id: String(i.ticket._id), ticketNumber: i.ticket.ticketNumber, status: i.ticket.status as TicketStatus, assignee: toUserRef(i.ticket.assignee) } : null,
     can: { edit: access.writable && (access.manage || creator || mentioned), delete: access.writable && (access.manage || creator) },
   };
 }
 
-const populated = (filter: Record<string, unknown>) => ContentItem.find(filter).sort({ date: 1, time: 1 }).populate("people", USER_REF_FIELDS).populate("createdBy", USER_REF_FIELDS);
+const populated = (filter: Record<string, unknown>) =>
+  ContentItem.find(filter).sort({ date: 1, time: 1 }).populate("people", USER_REF_FIELDS).populate("createdBy", USER_REF_FIELDS)
+    .populate({ path: "ticket", select: "ticketNumber status assignee task taskAutoCreated", populate: { path: "assignee", select: USER_REF_FIELDS } });
 
 export async function projectCalendar(user: CurrentUser, projectId: string, month: string, today: string): Promise<ProjectCalendarDTO> {
   const access = await openProject(user, projectId);
@@ -77,10 +80,12 @@ export async function projectCalendar(user: CurrentUser, projectId: string, mont
       .select("taskNumber title status dueDate owner").populate("owner", USER_REF_FIELDS).limit(500).lean<any[]>(),
     mentionable(user, project),
   ]);
+  // A post's ticket creates a task of its own; showing that too would list the same work twice.
+  const ofPosts = new Set((items as any[]).filter((i) => i.ticket?.taskAutoCreated).map((i) => String(i.ticket.task)));
   return {
     items: items.map((i) => toDTO(i, user, access)),
     missed: missed.map((i) => toDTO(i, user, access)),
-    tasks: tasks.map((t) => ({ id: String(t._id), taskNumber: t.taskNumber, title: t.title, status: t.status as TaskStatus, date: t.dueDate.toISOString().slice(0, 10), owner: toUserRef(t.owner) })),
+    tasks: tasks.filter((t) => !ofPosts.has(String(t._id))).map((t) => ({ id: String(t._id), taskNumber: t.taskNumber, title: t.title, status: t.status as TaskStatus, date: t.dueDate.toISOString().slice(0, 10), owner: toUserRef(t.owner) })),
     people: people.map((p) => ({ id: String(p._id), name: p.name, email: p.email, employeeId: p.employeeId })),
     can: { create: access.create },
   };
@@ -152,6 +157,32 @@ export async function createContent(user: CurrentUser, projectId: string, input:
   return { id: String(item._id) };
 }
 
+/**
+ * Puts the caller's ticket on the calendar, on its due date. A post with the same name already on that day (and
+ * without a ticket) takes the ticket, so the day doesn't list the same thing twice.
+ */
+export async function addTicketToCalendar(user: CurrentUser, projectId: string, ticketId: string): Promise<{ id: string; date: string; merged: boolean }> {
+  const access = await openProject(user, projectId);
+  const ticket = await Ticket.findOne({ _id: ticketId, project: access.project._id, createdBy: oid(user.id) }).select("title description dueDate").lean<any>();
+  if (!ticket) throw notFound("Ticket not found");
+  if (!ticket.dueDate) throw unprocessable("Give the ticket a due date to put it on the calendar", { dueDate: "Pick a date" });
+  const date: string = ticket.dueDate.toISOString().slice(0, 10);
+  const already = await ContentItem.findOne({ project: access.project._id, ticket: ticket._id }).select("date").lean<any>();
+  if (already) return { id: String(already._id), date: already.date, merged: true };
+
+  const title: string = ticket.title.slice(0, 150);
+  const sameDay = await ContentItem.find({ project: access.project._id, date, ticket: null, status: { $in: OPEN_CONTENT_STATUSES } });
+  const match = sameDay.find((i) => i.title.trim().toLowerCase() === title.trim().toLowerCase() && toDTO(i.toObject(), user, access).can.edit);
+  if (match) {
+    await ContentItem.updateOne({ _id: match._id }, { $set: { ticket: ticket._id } });
+    return { id: String(match._id), date, merged: true };
+  }
+  if (!access.create) throw forbidden("You can't add to this project's calendar");
+  const item = await ContentItem.create({ project: access.project._id, title, notes: (ticket.description ?? "").slice(0, 2000), date, people: [user.id], createdBy: user.id, remindOn: shiftDay(date, -1), ticket: ticket._id });
+  await recordAudit({ actorId: user.id, action: "content.create", entityType: "Project", entityId: access.project._id, summary: `Added ticket "${title}" to the calendar on ${date}` });
+  return { id: String(item._id), date, merged: false };
+}
+
 async function openItem(user: CurrentUser, projectId: string, itemId: string) {
   const access = await openProject(user, projectId);
   const item = await ContentItem.findOne({ _id: itemId, project: access.project._id });
@@ -165,6 +196,10 @@ export async function updateContent(user: CurrentUser, projectId: string, itemId
   const before = (item.people ?? []).map(String);
   const old = { _id: item._id, title: item.title, date: item.date, time: item.time, notes: item.notes, important: item.important, status: String(item.status) };
   const people = input.people ? await checkPeople(user, access.project, input.people, before) : undefined;
+  // Only your own ticket, raised for this project, can be attached.
+  if (input.ticket && !(await Ticket.exists({ _id: input.ticket, project: access.project._id, createdBy: oid(user.id) }))) {
+    throw unprocessable("That ticket can't be linked to this post", { ticket: "Raise the ticket for this project" });
+  }
   item.set({ ...input, ...(people ? { people } : {}) });
   item.remindOn = shiftDay(item.date, -(item.remindDaysBefore ?? 1));
   if (input.status) item.postedAt = input.status === "POSTED" ? (item.postedAt ?? new Date()) : null;

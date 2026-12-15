@@ -27,7 +27,7 @@ export const createContentSchema = z.object({
   important: fields.important.default(false),
 });
 
-export const updateContentSchema = z.object(fields).partial();
+export const updateContentSchema = z.object({ ...fields, ticket: objectId }).partial();
 
 export const calendarQuerySchema = z.object({
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Invalid month"),

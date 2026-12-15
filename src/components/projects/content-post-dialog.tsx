@@ -10,18 +10,21 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { EmployeePicker } from "@/components/shared/employee-picker";
 import { FormRow } from "@/components/shared/form-row";
-import { useCurrentUser } from "@/components/providers/user-provider";
+import { useCan, useCurrentUser } from "@/components/providers/user-provider";
 import { CONTENT_PLATFORMS, CONTENT_STATUSES, CONTENT_STATUS_LABELS, PLATFORM_LABELS, REMIND_OPTIONS, shiftDay, type ContentPlatform, type ContentStatus } from "@/lib/content-calendar";
 import { api, ApiClientError } from "@/lib/http";
 import { formatDay } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import type { ContentItemDTO, ProjectCalendarDTO } from "@/types/content-calendar";
+import type { PostForTicket } from "./post-ticket-dialog";
 
 const SELECT = "h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
 
 /** Add or edit one post. Mounted only while open, so its fields always start from the current post. */
-export function ContentPostDialog({ projectId, post, date, people, onClose, onSaved }: { projectId: string; post: ContentItemDTO | null; date: string; people: ProjectCalendarDTO["people"]; onClose: () => void; onSaved: () => void }) {
+export function ContentPostDialog({ projectId, post, date, people, onClose, onSaved }: { projectId: string; post: ContentItemDTO | null; date: string; people: ProjectCalendarDTO["people"]; onClose: () => void; onSaved: (raiseTicketFor?: PostForTicket) => void }) {
   const me = useCurrentUser();
+  const canRaiseTicket = useCan("ticket:create");
+  const [raiseTicket, setRaiseTicket] = useState(false);
   const [form, setForm] = useState(() => ({
     title: post?.title ?? "",
     date: post?.date ?? date,
@@ -44,10 +47,10 @@ export function ContentPostDialog({ projectId, post, date, people, onClose, onSa
     setBusy(true);
     setErrors({});
     try {
-      await api(`/api/projects/${projectId}/calendar${post ? `/${post.id}` : ""}`, { method: post ? "PATCH" : "POST", body: form });
+      const saved = await api<{ id?: string }>(`/api/projects/${projectId}/calendar${post ? `/${post.id}` : ""}`, { method: post ? "PATCH" : "POST", body: form });
       toast.success(post ? "Post updated" : "Post added to the calendar");
-      onSaved();
       onClose();
+      onSaved(raiseTicket && saved?.id ? { id: saved.id, title: form.title, notes: form.notes, date: form.date } : undefined);
     } catch (err) {
       if (err instanceof ApiClientError) setErrors(err.fieldErrors ?? {});
       toast.error(err instanceof ApiClientError ? err.message : "Couldn't save the post");
@@ -115,6 +118,13 @@ export function ContentPostDialog({ projectId, post, date, people, onClose, onSa
           <FormRow label="Notes" htmlFor="post-notes">
             <Textarea id="post-notes" rows={3} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Caption, hashtags, design link…" maxLength={2000} />
           </FormRow>
+          {!post && canRaiseTicket ? (
+            <label className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
+              <Checkbox checked={raiseTicket} onCheckedChange={(v) => setRaiseTicket(v === true)} />
+              <span className="font-medium">Raise a ticket for this post</span>
+              <span className="text-xs text-muted-foreground">So a Project Manager can assign someone to make it</span>
+            </label>
+          ) : null}
         </form>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>

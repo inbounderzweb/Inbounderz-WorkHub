@@ -1,5 +1,5 @@
 import type { ContentPlatform, ContentStatus, ReminderKind } from "@/lib/content-calendar";
-import type { TaskStatus } from "@/lib/constants";
+import type { TaskStatus, TicketStatus } from "@/lib/constants";
 import type { UserRef } from "./dto";
 
 export type ContentItemDTO = {
@@ -14,6 +14,8 @@ export type ContentItemDTO = {
   status: ContentStatus;
   important: boolean;
   createdBy: UserRef | null;
+  /** The ticket raised to get this post made, if any. */
+  ticket: { id: string; ticketNumber: string; status: TicketStatus; assignee: UserRef | null } | null;
   can: { edit: boolean; delete: boolean };
 };
 
