@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { EmployeePicker, type PickerOption } from "@/components/shared/employee-picker";
+import { DatePicker } from "@/components/shared/date-picker";
 import { FormRow } from "@/components/shared/form-row";
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { useTaskDepartmentOptions } from "@/hooks/use-options";
@@ -291,7 +292,9 @@ export function TicketFormDialog({
             )} />
           </FormRow>
           <FormRow label="Due date (optional)" htmlFor="tk-due" error={e.dueDate?.message}>
-            <Input id="tk-due" type="date" {...register("dueDate")} />
+            <Controller control={control} name="dueDate" render={({ field }) => (
+              <DatePicker id="tk-due" value={field.value} onChange={field.onChange} placeholder="Pick a due date" invalid={!!e.dueDate} disablePast />
+            )} />
           </FormRow>
           <FormRow
             label="Suggested employee (optional)"
