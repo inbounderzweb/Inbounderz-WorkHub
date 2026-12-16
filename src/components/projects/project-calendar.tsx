@@ -15,7 +15,7 @@ import { day, formatDay } from "@/lib/dates";
 import { api, ApiClientError, fetcher, qs } from "@/lib/http";
 import { cn } from "@/lib/utils";
 import type { ContentItemDTO, ProjectCalendarDTO } from "@/types/content-calendar";
-import { CalendarDayPanel, tone } from "./calendar-day-panel";
+import { CalendarDayPanel, isMyPost, tone } from "./calendar-day-panel";
 import { ContentPostDialog } from "./content-post-dialog";
 import { PostTicketDialog, type PostForTicket } from "./post-ticket-dialog";
 
@@ -59,7 +59,7 @@ export function ProjectCalendar({ projectId }: { projectId: string }) {
   const days: Date[] = [];
   for (let d = startOfWeek(month, { weekStartsOn: 1 }), end = endOfWeek(endOfMonth(month), { weekStartsOn: 1 }); d <= end; d = addDays(d, 1)) days.push(d);
   const posts = data.items.filter((i) => i.date === selected);
-  const myMissed = data.missed.filter((i) => i.people.some((p) => p.id === me.id));
+  const myMissed = data.missed.filter((i) => isMyPost(i, me.id));
   const tasks = data.tasks.filter((t) => t.date === selected);
 
   const goTo = (date: string) => { setSelected(date); setMonth(startOfMonth(day(date))); };
@@ -148,7 +148,7 @@ export function ProjectCalendar({ projectId }: { projectId: string }) {
           <div className="grid grid-cols-7">
             {days.map((d) => {
               const k = key(d);
-              const isMine = (i: ContentItemDTO) => i.people.some((p) => p.id === me.id);
+              const isMine = (i: ContentItemDTO) => isMyPost(i, me.id);
               // Your own first, then important ones, so they aren't hidden behind "+N more".
               const dayPosts = data.items.filter((i) => i.date === k).sort((a, b) => Number(isMine(b)) - Number(isMine(a)) || Number(b.important) - Number(a.important));
               // Warnings count only what the viewer still has to post.

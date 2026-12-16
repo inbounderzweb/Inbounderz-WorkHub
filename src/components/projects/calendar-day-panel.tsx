@@ -8,7 +8,7 @@ import { TicketStatusBadge } from "@/components/shared/badges";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CONTENT_STATUS_LABELS, OPEN_CONTENT_STATUSES, PLATFORM_LABELS, shiftDay } from "@/lib/content-calendar";
-import { humanize } from "@/lib/constants";
+import { humanize, TICKET_OPEN_STATUSES } from "@/lib/constants";
 import { formatDay } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import type { CalendarTaskDTO, ContentItemDTO } from "@/types/content-calendar";
@@ -23,10 +23,16 @@ const SEARCH_FROM = 7;
  * Colour says what needs the viewer's attention: red = missed or due by tomorrow, amber = planned, blue = ready,
  * green = posted. Posts the viewer isn't on stay grey until they're posted.
  */
+/** Yours to deliver: you are tagged on the post, or you are working on its open ticket. */
+export function isMyPost(i: ContentItemDTO, me: string): boolean {
+  if (i.people.some((p) => p.id === me)) return true;
+  return !!i.ticket && i.ticket.assignee?.id === me && TICKET_OPEN_STATUSES.includes(i.ticket.status);
+}
+
 export function tone(i: ContentItemDTO, today: string, me: string) {
   if (i.status === "POSTED") return "bg-emerald-100 text-emerald-800";
   if (i.status === "CANCELLED") return "bg-slate-100 text-slate-500 line-through";
-  if (!i.people.some((p) => p.id === me)) return "bg-slate-100 text-slate-700";
+  if (!isMyPost(i, me)) return "bg-slate-100 text-slate-700";
   if (i.date <= shiftDay(today, 1)) return "bg-red-100 text-red-800";
   return i.status === "READY" ? "bg-sky-100 text-sky-800" : "bg-amber-100 text-amber-900";
 }
