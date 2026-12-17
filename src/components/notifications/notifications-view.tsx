@@ -69,7 +69,7 @@ export function NotificationsView() {
           <TabsTrigger value="unread">Unread{data?.unreadCount ? ` (${data.unreadCount})` : ""}</TabsTrigger>
         </TabsList>
       </Tabs>
-      <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
+      <div className="overflow-hidden rounded-lg bg-card shadow-card">
         {error ? (
           <ErrorState message={error.message} onRetry={() => mutate()} />
         ) : isLoading && !data ? (

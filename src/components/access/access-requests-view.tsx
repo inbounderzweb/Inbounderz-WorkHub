@@ -77,7 +77,7 @@ export function AccessRequestsView() {
       ) : !data?.items.length ? (
         <EmptyState icon={ShieldCheck} title={tab === "PENDING" ? "Nobody is waiting" : "Nothing here"} description={tab === "PENDING" ? "When someone new signs in with Google, they show up here." : undefined} />
       ) : (
-        <ul className="divide-y rounded-xl border bg-card">
+        <ul className="divide-y rounded-lg bg-card shadow-card">
           {data.items.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
               <UserAvatar name={r.name} src={r.picture} />

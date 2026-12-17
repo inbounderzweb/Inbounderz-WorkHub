@@ -110,7 +110,7 @@ export function EmployeesView({
         />
       ) : null}
 
-      <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
+      <div className="overflow-hidden rounded-lg bg-card shadow-card">
         <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />

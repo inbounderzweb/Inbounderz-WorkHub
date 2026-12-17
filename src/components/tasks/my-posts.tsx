@@ -36,7 +36,7 @@ export function MyPosts({ posts, reload }: { posts: MyPostDTO[] | undefined; rel
   }
 
   if (!posts) return <p className="p-6 text-center text-sm text-muted-foreground">Loading…</p>;
-  if (!posts.length) return <p className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">No posts are waiting for you. When someone mentions you on a project calendar, it appears here.</p>;
+  if (!posts.length) return <p className="rounded-lg bg-card shadow-card p-8 text-center text-sm text-muted-foreground">No posts are waiting for you. When someone mentions you on a project calendar, it appears here.</p>;
   const days = [...new Set(posts.map((p) => p.date))];
   return (
     <div className="space-y-5">
@@ -50,7 +50,7 @@ export function MyPosts({ posts, reload }: { posts: MyPostDTO[] | undefined; rel
               <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] text-primary-foreground">{list.length} for you</span>
               {urgent ? <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] text-white">{urgent} important</span> : null}
             </h3>
-            <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+            <ul className="divide-y overflow-hidden rounded-lg bg-card shadow-card">
               {list.map((p) => (
                 <li key={p.id} className={cn("flex flex-wrap items-start gap-3 p-4", p.important && "border-l-4 border-l-red-600")}>
                   <span className={cn("mt-0.5 w-20 shrink-0 rounded-full py-0.5 text-center text-[11px] font-semibold", STYLE[p.kind])}>{LABEL[p.kind]}</span>

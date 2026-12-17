@@ -61,7 +61,7 @@ export function ReviewQueue() {
     <div className="space-y-5">
       <PageHeader title="Review queue" description="Finished work waiting for a reviewer's decision. Rejected work returns to the assignee and comes back here to the same reviewer." />
 
-      <div className="rounded-xl border bg-card shadow-xs">
+      <div className="rounded-lg bg-card shadow-card">
         <div className="flex flex-col gap-3 border-b p-3 lg:flex-row lg:items-center lg:justify-between">
           <Tabs value={filter} onValueChange={(v) => { setFilter(v as Filter); setPage(1); }}>
             <TabsList className="h-auto flex-wrap">

@@ -17,18 +17,18 @@ export default function AuthLayout({ children }: LayoutProps<"/">) {
         </div>
         <p className="text-xs text-muted-foreground">© {new Date().getFullYear()} Inbounderz. Internal use only.</p>
       </div>
-      <div className="relative hidden overflow-hidden bg-[oklch(0.3_0.07_160)] lg:block">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,oklch(0.56_0.15_152/0.55),transparent_55%),radial-gradient(circle_at_85%_80%,oklch(0.7_0.14_150/0.35),transparent_50%)]" />
+      <div className="relative hidden overflow-hidden bg-[#33344a] lg:block">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgb(91_95_199/0.75),transparent_55%),radial-gradient(circle_at_85%_80%,rgb(127_133_245/0.45),transparent_50%)]" />
         <div className="absolute inset-0 opacity-[0.07] [background-image:linear-gradient(white_1px,transparent_1px),linear-gradient(90deg,white_1px,transparent_1px)] [background-size:44px_44px]" />
         <div className="relative flex h-full flex-col justify-end p-12 text-white">
-          <p className="text-sm font-medium tracking-wide text-emerald-200 uppercase">Inbounderz WorkHub</p>
+          <p className="text-sm font-medium tracking-wide text-indigo-200 uppercase">Inbounderz WorkHub</p>
           <h2 className="mt-3 max-w-md text-3xl leading-tight font-semibold tracking-tight">
             One workspace for how Inbounderz plans, delivers and grows.
           </h2>
           <ul className="mt-8 space-y-3">
             {POINTS.map((p) => (
-              <li key={p} className="flex items-start gap-3 text-sm text-emerald-50/90">
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-300" />
+              <li key={p} className="flex items-start gap-3 text-sm text-indigo-50/90">
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-indigo-300" />
                 {p}
               </li>
             ))}

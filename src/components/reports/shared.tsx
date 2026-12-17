@@ -92,7 +92,7 @@ export function FilterBar({ options, filters, set, show = ["project", "departmen
   const active = !!(filters.project || filters.department || filters.employee || filters.client);
   const pick = (key: keyof Filters) => (v: string) => set({ [key]: v === ALL ? "" : v });
   return (
-    <div className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-3 shadow-xs">
+    <div className="flex flex-wrap items-end gap-2 rounded-lg bg-card shadow-card p-3 shadow-xs">
       <label className="grid gap-1 text-xs text-muted-foreground">Period
         <Select value={preset} onValueChange={(v) => { const p = PRESETS.find((x) => x.label === v); if (p) { const [a, b] = p.range(); set({ from: ymd(a), to: ymd(b) }); } }}>
           <SelectTrigger className="h-9 w-36"><SelectValue /></SelectTrigger>
@@ -155,7 +155,7 @@ export function DownloadCsv({ view, query, disabled }: { view: string; query: st
 /** A figure with its definition in a tooltip, so nobody has to guess what is counted. */
 export function Stat({ label, value, sub, rule, tone, className }: { label: string; value: React.ReactNode; sub?: React.ReactNode; rule?: string; tone?: string; className?: string }) {
   return (
-    <div className={cn("rounded-xl border bg-card p-4 shadow-xs", className)}>
+    <div className={cn("rounded-lg bg-card shadow-card p-4 shadow-xs", className)}>
       <p className="flex items-center gap-1 text-xs text-muted-foreground">
         {label}
         {rule ? (

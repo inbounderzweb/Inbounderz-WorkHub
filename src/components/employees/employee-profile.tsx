@@ -37,6 +37,7 @@ import { Panel } from "@/components/dashboard/panel";
 import { fetcher } from "@/lib/http";
 import type { EmployeeDetailDTO } from "@/types/dto";
 import { EmployeeFormDialog } from "./employee-form-dialog";
+import { MyWork } from "./my-work";
 import { EmployeeStatusDialog, ResetPasswordDialog } from "./employee-actions";
 
 function InfoRow({ icon: Icon, label, children }: { icon: typeof Mail; label: string; children: React.ReactNode }) {
@@ -68,7 +69,7 @@ export function EmployeeProfile({
 
   if (error) {
     return (
-      <div className="rounded-xl border bg-card">
+      <div className="rounded-lg bg-card shadow-card">
         <ErrorState
           title={error.status === 404 ? "Employee not found" : "Couldn't load this profile"}
           message={error.status === 404 ? "This employee doesn't exist or isn't visible to you." : error.message}
@@ -87,8 +88,8 @@ export function EmployeeProfile({
         </Link>
       ) : null}
 
-      <section className="overflow-hidden rounded-xl border bg-card shadow-xs">
-        <div className="h-20 bg-gradient-to-r from-emerald-50 via-emerald-100/60 to-sky-50" />
+      <section className="overflow-hidden rounded-lg bg-card shadow-card">
+        <div className="h-20 bg-gradient-to-r from-[#5b5fc7] via-[#7f85f5] to-[#c5cbfa]" />
         <div className="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end sm:justify-between">
           <div className="-mt-9 flex items-end gap-4">
             <UserAvatar name={e.name} src={e.avatarUrl} size="lg" className="size-18! ring-4 ring-card [&_[data-slot=avatar-fallback]]:text-lg" />
@@ -120,76 +121,144 @@ export function EmployeeProfile({
         </div>
       </section>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <StatCard label="Open tasks" value={e.stats.openTasks} icon={ListTodo} />
-        <StatCard label="In progress" value={e.stats.inProgress} icon={Loader} tone="blue" />
-        <StatCard label="Completed" value={e.stats.completedTasks} icon={CheckCircle2} tone="green" />
-        <StatCard label="Overdue" value={e.stats.overdueTasks} icon={AlarmClock} tone="red" />
-        <StatCard label="Projects" value={e.stats.projects} icon={FolderKanban} tone="violet" />
-      </div>
+      {self ? (
+        <MyWork
+          about={
+          <div className="grid gap-6 xl:grid-cols-3">
+            <Panel title="Details" bodyClassName="divide-y">
+              <InfoRow icon={Mail} label="Email">
+                <a href={`mailto:${e.email}`} className="hover:text-primary">{e.email}</a>
+              </InfoRow>
+              <InfoRow icon={Phone} label="Phone">{formatPhone(e.phone) || "—"}</InfoRow>
+              <InfoRow icon={IdCard} label="Employee ID">
+                <span className="font-mono">{e.employeeId}</span>
+              </InfoRow>
+              <InfoRow icon={Building2} label="Department">
+                {e.department ? (
+                  <Link href={`/departments/${e.department.id}`} className="hover:text-primary">
+                    <DepartmentChip name={e.department.name} color={e.department.color} />
+                  </Link>
+                ) : (
+                  "Not assigned"
+                )}
+              </InfoRow>
+              <InfoRow icon={UserRound} label="Reporting manager">
+                {e.reportingManager ? (
+                  <Link href={`/employees/${e.reportingManager.id}`} className="hover:text-primary">
+                    {e.reportingManager.name}
+                  </Link>
+                ) : (
+                  "—"
+                )}
+              </InfoRow>
+              <InfoRow icon={Briefcase} label="Role">{e.role?.name ?? "—"}</InfoRow>
+              <InfoRow icon={CalendarDays} label="Joining date">
+                {e.joiningDate ? format(day(e.joiningDate), "d MMMM yyyy") : "—"}
+              </InfoRow>
+              <InfoRow icon={Clock} label="Last sign-in">
+                {e.lastLoginAt ? formatDistanceToNow(new Date(e.lastLoginAt), { addSuffix: true }) : "Never"}
+              </InfoRow>
+            </Panel>
 
-      <div className="grid gap-6 xl:grid-cols-3">
-        <Panel title="Details" bodyClassName="divide-y">
-          <InfoRow icon={Mail} label="Email">
-            <a href={`mailto:${e.email}`} className="hover:text-primary">{e.email}</a>
-          </InfoRow>
-          <InfoRow icon={Phone} label="Phone">{formatPhone(e.phone) || "—"}</InfoRow>
-          <InfoRow icon={IdCard} label="Employee ID">
-            <span className="font-mono">{e.employeeId}</span>
-          </InfoRow>
-          <InfoRow icon={Building2} label="Department">
-            {e.department ? (
-              <Link href={`/departments/${e.department.id}`} className="hover:text-primary">
-                <DepartmentChip name={e.department.name} color={e.department.color} />
-              </Link>
-            ) : (
-              "Not assigned"
-            )}
-          </InfoRow>
-          <InfoRow icon={UserRound} label="Reporting manager">
-            {e.reportingManager ? (
-              <Link href={`/employees/${e.reportingManager.id}`} className="hover:text-primary">
-                {e.reportingManager.name}
-              </Link>
-            ) : (
-              "—"
-            )}
-          </InfoRow>
-          <InfoRow icon={Briefcase} label="Role">{e.role?.name ?? "—"}</InfoRow>
-          <InfoRow icon={CalendarDays} label="Joining date">
-            {e.joiningDate ? format(day(e.joiningDate), "d MMMM yyyy") : "—"}
-          </InfoRow>
-          <InfoRow icon={Clock} label="Last sign-in">
-            {e.lastLoginAt ? formatDistanceToNow(new Date(e.lastLoginAt), { addSuffix: true }) : "Never"}
-          </InfoRow>
-        </Panel>
-
-        <div className="space-y-6 xl:col-span-2">
-          <Panel title="Recent tasks" description="Owned or collaborating">
-            <TaskList tasks={e.recentTasks} emptyTitle="No tasks yet" emptyDescription="Assigned tasks will appear here." />
-          </Panel>
-          <Panel title="Direct reports" description={`${e.directReports.length} ${e.directReports.length === 1 ? "person" : "people"}`}>
-            {e.directReports.length ? (
-              <ul className="grid divide-y sm:grid-cols-2 sm:divide-y-0">
-                {e.directReports.map((r) => (
-                  <li key={r.id} className="sm:border-b">
-                    <Link href={`/employees/${r.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40">
-                      <UserAvatar name={r.name} size="sm" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{r.name}</span>
-                        <span className="block truncate text-xs text-muted-foreground">{r.designation || r.role?.name}</span>
-                      </span>
-                      {r.status === "INACTIVE" ? <UserStatusBadge status={r.status} /> : null}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <EmptyState icon={Users} title="No direct reports" className="py-8" />
-            )}
-          </Panel>
+            <div className="space-y-6 xl:col-span-2">
+              <Panel title="Direct reports" description={`${e.directReports.length} ${e.directReports.length === 1 ? "person" : "people"}`}>
+                {e.directReports.length ? (
+                  <ul className="grid divide-y sm:grid-cols-2 sm:divide-y-0">
+                    {e.directReports.map((r) => (
+                      <li key={r.id} className="sm:border-b">
+                        <Link href={`/employees/${r.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40">
+                          <UserAvatar name={r.name} size="sm" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium">{r.name}</span>
+                            <span className="block truncate text-xs text-muted-foreground">{r.designation || r.role?.name}</span>
+                          </span>
+                          {r.status === "INACTIVE" ? <UserStatusBadge status={r.status} /> : null}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <EmptyState icon={Users} title="No direct reports" className="py-8" />
+                )}
+              </Panel>
+            </div>
+          </div>
+          }
+        />
+      ) : (
+        <>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+          <StatCard label="Open tasks" value={e.stats.openTasks} icon={ListTodo} />
+          <StatCard label="In progress" value={e.stats.inProgress} icon={Loader} tone="blue" />
+          <StatCard label="Completed" value={e.stats.completedTasks} icon={CheckCircle2} tone="green" />
+          <StatCard label="Overdue" value={e.stats.overdueTasks} icon={AlarmClock} tone="red" />
+          <StatCard label="Projects" value={e.stats.projects} icon={FolderKanban} tone="violet" />
         </div>
-      </div>
+
+        <div className="grid gap-6 xl:grid-cols-3">
+          <Panel title="Details" bodyClassName="divide-y">
+            <InfoRow icon={Mail} label="Email">
+              <a href={`mailto:${e.email}`} className="hover:text-primary">{e.email}</a>
+            </InfoRow>
+            <InfoRow icon={Phone} label="Phone">{formatPhone(e.phone) || "—"}</InfoRow>
+            <InfoRow icon={IdCard} label="Employee ID">
+              <span className="font-mono">{e.employeeId}</span>
+            </InfoRow>
+            <InfoRow icon={Building2} label="Department">
+              {e.department ? (
+                <Link href={`/departments/${e.department.id}`} className="hover:text-primary">
+                  <DepartmentChip name={e.department.name} color={e.department.color} />
+                </Link>
+              ) : (
+                "Not assigned"
+              )}
+            </InfoRow>
+            <InfoRow icon={UserRound} label="Reporting manager">
+              {e.reportingManager ? (
+                <Link href={`/employees/${e.reportingManager.id}`} className="hover:text-primary">
+                  {e.reportingManager.name}
+                </Link>
+              ) : (
+                "—"
+              )}
+            </InfoRow>
+            <InfoRow icon={Briefcase} label="Role">{e.role?.name ?? "—"}</InfoRow>
+            <InfoRow icon={CalendarDays} label="Joining date">
+              {e.joiningDate ? format(day(e.joiningDate), "d MMMM yyyy") : "—"}
+            </InfoRow>
+            <InfoRow icon={Clock} label="Last sign-in">
+              {e.lastLoginAt ? formatDistanceToNow(new Date(e.lastLoginAt), { addSuffix: true }) : "Never"}
+            </InfoRow>
+          </Panel>
+
+          <div className="space-y-6 xl:col-span-2">
+            <Panel title="Recent tasks" description="Owned or collaborating">
+              <TaskList tasks={e.recentTasks} emptyTitle="No tasks yet" emptyDescription="Assigned tasks will appear here." />
+            </Panel>
+            <Panel title="Direct reports" description={`${e.directReports.length} ${e.directReports.length === 1 ? "person" : "people"}`}>
+              {e.directReports.length ? (
+                <ul className="grid divide-y sm:grid-cols-2 sm:divide-y-0">
+                  {e.directReports.map((r) => (
+                    <li key={r.id} className="sm:border-b">
+                      <Link href={`/employees/${r.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40">
+                        <UserAvatar name={r.name} size="sm" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{r.name}</span>
+                          <span className="block truncate text-xs text-muted-foreground">{r.designation || r.role?.name}</span>
+                        </span>
+                        {r.status === "INACTIVE" ? <UserStatusBadge status={r.status} /> : null}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <EmptyState icon={Users} title="No direct reports" className="py-8" />
+              )}
+            </Panel>
+          </div>
+        </div>
+        </>
+      )}
 
       {e.can.edit ? <EmployeeFormDialog open={editOpen} onOpenChange={setEditOpen} employee={e} onSaved={() => mutate()} /> : null}
       <EmployeeStatusDialog employee={statusOpen ? e : null} onOpenChange={setStatusOpen} onDone={() => mutate()} />

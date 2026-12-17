@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { signOut } from "next-auth/react";
 import { useState } from "react";
-import { ChevronDown, LogOut, Settings, UserCircle } from "lucide-react";
+import { LogOut, Settings, UserCircle } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,19 +23,17 @@ export function UserMenu() {
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="flex items-center gap-2 rounded-lg p-1 pr-2 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50">
+      <DropdownMenuTrigger className="flex items-center rounded-full p-0.5 outline-none hover:ring-2 hover:ring-primary/30 focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Account: ${user.name}`}>
         <UserAvatar name={user.name} src={user.avatarUrl} />
-        <span className="hidden text-left leading-tight md:block">
-          <span className="block max-w-36 truncate text-sm font-medium">{user.name}</span>
-          <span className="block text-xs text-muted-foreground">{user.roleName}</span>
-        </span>
-        <ChevronDown className="hidden size-3.5 text-muted-foreground md:block" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel className="space-y-1.5 font-normal">
-          <p className="truncate text-sm font-medium">{user.name}</p>
+      <DropdownMenuContent align="end" className="w-72 shadow-flyout">
+        <DropdownMenuLabel className="flex items-start gap-3 font-normal">
+          <UserAvatar name={user.name} src={user.avatarUrl} />
+          <div className="min-w-0 space-y-1.5">
+          <p className="truncate text-sm font-semibold">{user.name}</p>
           <p className="truncate text-xs text-muted-foreground">{user.email}</p>
           <RoleBadge role={user.role} name={user.roleName} />
+          </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>

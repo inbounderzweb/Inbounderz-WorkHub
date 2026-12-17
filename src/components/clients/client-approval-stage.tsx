@@ -89,7 +89,7 @@ export function ClientApprovalStage({ client }: { client: ClientDTO }) {
         : "Approved. Projects can be created for this client.";
 
   return (
-    <section className="rounded-xl border bg-card px-4 py-3" aria-label="Approval stage">
+    <section className="rounded-lg bg-card shadow-card px-4 py-3" aria-label="Approval stage">
       <ol className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         {STEPS.map((label, i) => {
           const done = i < current || client.status === "ACTIVE";

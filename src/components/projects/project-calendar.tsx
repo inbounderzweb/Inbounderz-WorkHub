@@ -129,7 +129,7 @@ export function ProjectCalendar({ projectId }: { projectId: string }) {
       ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
-        <section className="overflow-hidden rounded-xl border bg-card">
+        <section className="overflow-hidden rounded-lg bg-card shadow-card">
           <header className="flex flex-wrap items-center gap-2 border-b p-3">
             <Button variant="outline" size="icon-sm" onClick={() => move(-1)} aria-label="Previous month"><ChevronLeft /></Button>
             <h3 className="min-w-36 text-center text-sm font-semibold">{format(month, "MMMM yyyy")}</h3>

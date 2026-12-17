@@ -8,6 +8,7 @@ import { Briefcase, GitMerge, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { initials } from "@/components/shared/user-avatar";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/shared/page-header";
 import { DataPagination } from "@/components/shared/data-pagination";
@@ -74,7 +75,7 @@ export function ClientsView() {
       </div>
 
       {error ? (
-        <div className="rounded-xl border bg-card"><ErrorState message={error.message} onRetry={() => mutate()} /></div>
+        <div className="rounded-lg bg-card shadow-card"><ErrorState message={error.message} onRetry={() => mutate()} /></div>
       ) : isLoading && !data ? (
         <TableSkeleton cols={6} />
       ) : !data?.items.length ? (
@@ -88,7 +89,7 @@ export function ClientsView() {
         </div>
       ) : (
         <>
-          <div className="overflow-x-auto rounded-xl border bg-card">
+          <div className="overflow-x-auto rounded-lg bg-card shadow-card">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -103,8 +104,13 @@ export function ClientsView() {
                 {data.items.map((c) => (
                   <TableRow key={c.id} className="cursor-pointer" onClick={() => router.push(`/clients/${c.id}`)}>
                     <TableCell>
-                      <Link href={`/clients/${c.id}`} className="font-medium hover:underline" onClick={(e) => e.stopPropagation()}>{c.name}</Link>
-                      <p className="font-mono text-xs text-muted-foreground">{c.clientCode}{c.businessCategory ? ` · ${c.businessCategory}` : ""}</p>
+                      <div className="flex items-center gap-3">
+                        <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-md bg-brand-soft text-sm font-semibold text-primary">{initials(c.name)}</span>
+                        <div className="min-w-0">
+                          <Link href={`/clients/${c.id}`} className="font-semibold hover:text-primary hover:underline" onClick={(e) => e.stopPropagation()}>{c.name}</Link>
+                          <p className="font-mono text-xs text-muted-foreground">{c.clientCode}{c.businessCategory ? ` · ${c.businessCategory}` : ""}</p>
+                        </div>
+                      </div>
                     </TableCell>
                     {showContact ? <TableCell>{c.contactPerson || "—"}{c.email ? <p className="text-xs text-muted-foreground">{c.email}</p> : null}</TableCell> : null}
                     {showContact ? <TableCell>{c.salesOwner?.name ?? <span className="text-muted-foreground">Unassigned</span>}</TableCell> : null}

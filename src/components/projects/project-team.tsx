@@ -219,13 +219,13 @@ export function ProjectTeam({ project, onChanged }: { project: ProjectDetailDTO;
         </div>
       ) : null}
 
-      <section className="overflow-hidden rounded-xl border bg-card">
+      <section className="overflow-hidden rounded-lg bg-card shadow-card">
         <header className="border-b px-4 py-2.5 text-sm font-semibold">Project management</header>
         <ul className="divide-y">{managers.map(memberRow)}</ul>
       </section>
 
       {groups.map(({ dept, members }) => (
-        <section key={dept.id} className="overflow-hidden rounded-xl border bg-card">
+        <section key={dept.id} className="overflow-hidden rounded-lg bg-card shadow-card">
           <header className="flex items-center justify-between border-b px-4 py-2.5">
             <span className="flex items-center gap-2 text-sm font-semibold"><span className="size-2 rounded-full" style={{ backgroundColor: dept.color }} />{dept.name}</span>
             <span className="text-xs text-muted-foreground">{members.length} member{members.length === 1 ? "" : "s"}</span>
@@ -235,7 +235,7 @@ export function ProjectTeam({ project, onChanged }: { project: ProjectDetailDTO;
       ))}
 
       {project.formerMembers.length ? (
-        <section className="overflow-hidden rounded-xl border bg-card">
+        <section className="overflow-hidden rounded-lg bg-card shadow-card">
           <button type="button" className="flex w-full items-center justify-between px-4 py-2.5 text-sm font-semibold" onClick={() => setShowFormer((v) => !v)} aria-expanded={showFormer}>
             Former members ({project.formerMembers.length})
             <ChevronDown className={cn("size-4 transition-transform", showFormer && "rotate-180")} />

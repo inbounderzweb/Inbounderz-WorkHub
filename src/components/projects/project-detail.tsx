@@ -87,7 +87,7 @@ export function ProjectDetail({ id }: { id: string }) {
 
   if (error) {
     return (
-      <div className="rounded-xl border bg-card">
+      <div className="rounded-lg bg-card shadow-card">
         <ErrorState
           title={error.status === 404 ? "Project not found" : "Couldn't load this project"}
           message={error.status === 404 ? "It doesn't exist or you aren't allocated to it." : error.message}
@@ -119,7 +119,7 @@ export function ProjectDetail({ id }: { id: string }) {
         </div>
       ) : null}
 
-      <section className="rounded-xl border bg-card p-5 shadow-xs">
+      <section className="rounded-lg bg-card shadow-card p-5 shadow-xs">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-2">
             <p className="font-mono text-xs text-muted-foreground">{p.code}{p.client ? ` · ${p.client}` : ""}</p>
@@ -164,7 +164,7 @@ export function ProjectDetail({ id }: { id: string }) {
       {p.handover ? <ProjectHandover key={p.handover.assignmentId} project={p} onChanged={() => mutate()} /> : null}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
-        <div className="flex flex-col justify-between rounded-xl border bg-card p-4 shadow-xs sm:col-span-2">
+        <div className="flex flex-col justify-between rounded-lg bg-card shadow-card p-4 shadow-xs sm:col-span-2">
           <div className="flex items-start justify-between">
             <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Completion</p>
             <Tooltip>
@@ -232,7 +232,7 @@ export function ProjectDetail({ id }: { id: string }) {
 
         {canRaiseTicket ? (
           <TabsContent value="tickets">
-            <div className="overflow-hidden rounded-xl border bg-card">
+            <div className="overflow-hidden rounded-lg bg-card shadow-card">
               <WorkTicketList tickets={tickets} showTask />
             </div>
           </TabsContent>
@@ -247,13 +247,13 @@ export function ProjectDetail({ id }: { id: string }) {
         </TabsContent>
 
         <TabsContent value="documents">
-          <div className="overflow-hidden rounded-xl border bg-card">
+          <div className="overflow-hidden rounded-lg bg-card shadow-card">
             <AttachmentsPanel items={p.documents} uploadUrl={`/api/projects/${p.id}/documents`} canUpload={p.can.edit} onChanged={() => mutate()} emptyText="No project documents" />
           </div>
         </TabsContent>
 
         <TabsContent value="activity">
-          <div className="overflow-hidden rounded-xl border bg-card">
+          <div className="overflow-hidden rounded-lg bg-card shadow-card">
             <ProjectActivity projectId={p.id} />
           </div>
         </TabsContent>

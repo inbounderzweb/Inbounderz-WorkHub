@@ -18,6 +18,7 @@ import { useDebounce } from "@/hooks/use-debounce";
 import { fetcher, qs } from "@/lib/http";
 import type { SearchResultDTO } from "@/types/dto";
 import { NAV, navAllowed } from "./nav";
+import { OPEN_SEARCH_EVENT } from "./events";
 import { useCurrentUser } from "@/components/providers/user-provider";
 import { hasPermission } from "@/lib/permissions";
 import { hasModule, modulesForHref } from "@/lib/modules";
@@ -36,8 +37,10 @@ export function GlobalSearch() {
         setOpen((o) => !o);
       }
     };
+    const show = () => setOpen(true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener(OPEN_SEARCH_EVENT, show);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener(OPEN_SEARCH_EVENT, show); };
   }, []);
 
   const { data, isLoading } = useSWR<SearchResultDTO>(q.length >= 2 ? `/api/search${qs({ q })}` : null, fetcher, {
@@ -62,11 +65,11 @@ export function GlobalSearch() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex h-9 w-full min-w-0 max-w-md items-center gap-2 rounded-lg border bg-muted/40 px-3 text-sm text-muted-foreground transition-colors hover:bg-muted"
+        className="flex h-8 w-full min-w-0 max-w-xl items-center gap-2 rounded-md border border-transparent bg-card px-2.5 text-sm text-muted-foreground shadow-card transition-colors outline-none hover:border-input focus-visible:border-primary"
       >
-        <Search className="size-4" />
-        <span className="flex-1 truncate text-left">Search people, projects, tasks…</span>
-        <kbd className="hidden rounded border bg-background px-1.5 py-0.5 font-mono text-[10px] sm:inline">⌘K</kbd>
+        <Search className="size-4 shrink-0" />
+        <span className="flex-1 truncate text-left">Search people, projects, tasks</span>
+        <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-sans text-[10px] sm:inline">⌘K</kbd>
       </button>
 
       <CommandDialog open={open} onOpenChange={setOpen} title="Search" description="Search across WorkHub">

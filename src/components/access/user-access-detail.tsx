@@ -25,7 +25,7 @@ export function UserAccessDetail({ id }: { id: string }) {
   const { data: u, error, isLoading, mutate } = useSWR<UserAccessDetailDTO>(`/api/access/users/${id}`, fetcher);
   const [change, setChange] = useState<AccessChange | null>(null);
 
-  if (error) return <div className="rounded-xl border bg-card"><ErrorState message={error.message} onRetry={() => mutate()} /></div>;
+  if (error) return <div className="rounded-lg bg-card shadow-card"><ErrorState message={error.message} onRetry={() => mutate()} /></div>;
   if (isLoading || !u) return <DetailSkeleton />;
 
   const custom = u.permissions.filter((p) => p.override);
@@ -76,7 +76,7 @@ export function UserAccessDetail({ id }: { id: string }) {
         <ArrowLeft className="size-4" /> User access
       </Link>
 
-      <section className="rounded-xl border bg-card p-4 shadow-xs">
+      <section className="rounded-lg bg-card shadow-card p-4 shadow-xs">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-semibold tracking-tight">{u.name}</h1>
           <span className="font-mono text-sm text-muted-foreground">{u.employeeId}</span>
@@ -107,7 +107,7 @@ export function UserAccessDetail({ id }: { id: string }) {
         const items = u.permissions.filter((p) => group.prefix.some((x) => p.key.startsWith(x)));
         if (!items.length) return null;
         return (
-          <details key={group.label} open={items.some((p) => p.override) || group === PERMISSION_GROUPS[0]} className="group overflow-hidden rounded-xl border bg-card shadow-xs">
+          <details key={group.label} open={items.some((p) => p.override) || group === PERMISSION_GROUPS[0]} className="group overflow-hidden rounded-lg bg-card shadow-card">
             <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-semibold">
               <ChevronRight className="size-4 transition-transform group-open:rotate-90" />
               {group.label}

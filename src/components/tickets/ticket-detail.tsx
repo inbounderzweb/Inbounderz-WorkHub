@@ -182,7 +182,7 @@ export function TicketDetail({ id }: { id: string }) {
 
   if (error) {
     return (
-      <div className="rounded-xl border bg-card">
+      <div className="rounded-lg bg-card shadow-card">
         <ErrorState
           title={error.status === 404 ? "Ticket not found" : "Couldn't load this ticket"}
           message={error.status === 404 ? "It doesn't exist or you don't have access to it." : error.message}
@@ -241,7 +241,7 @@ export function TicketDetail({ id }: { id: string }) {
         );
       })() : null}
 
-      <section className="rounded-xl border bg-card p-5 shadow-xs">
+      <section className="rounded-lg bg-card shadow-card p-5 shadow-xs">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

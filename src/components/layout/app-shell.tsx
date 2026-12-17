@@ -1,77 +1,53 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
-import { Menu } from "lucide-react";
+import Link from "next/link";
 import { SWRConfig } from "swr";
-import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { UserProvider, type ClientUser } from "@/components/providers/user-provider";
-import { Sidebar, SidebarNav } from "./sidebar";
+import { AppRail, MobileTabBar } from "./app-rail";
 import { Logo } from "./logo";
 import { GlobalSearch } from "./global-search";
 import { NotificationsMenu } from "./notifications-menu";
-import { hasModule } from "@/lib/modules";
+import { CalendarMenu } from "./calendar-menu";
+import { HistoryButtons, QuickActions } from "./shortcuts";
+import { hasModule, homeHref } from "@/lib/modules";
 import { UserMenu } from "./user-menu";
 import { PostReminders } from "./post-reminders";
 import { CloseProjectReminder } from "@/components/projects/project-close";
 
-const COLLAPSE_KEY = "workhub.sidebar.collapsed";
-
+/**
+ * Teams-style frame: a slim title bar (brand, search, notifications, profile) over an app rail, with each page on
+ * its own canvas. On phones the rail becomes a bottom tab bar.
+ */
 export function AppShell({ user, children }: { user: ClientUser; children: React.ReactNode }) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const pathname = usePathname();
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- read persisted preference after hydration
-    setCollapsed(localStorage.getItem(COLLAPSE_KEY) === "1");
-  }, []);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- close the drawer on navigation
-    setMobileOpen(false);
-  }, [pathname]);
-
-  const toggle = () =>
-    setCollapsed((c) => {
-      localStorage.setItem(COLLAPSE_KEY, c ? "0" : "1");
-      return !c;
-    });
-
   return (
     <UserProvider user={user}>
       <SWRConfig value={{ revalidateOnFocus: false, shouldRetryOnError: false }}>
-        <div className="flex min-h-dvh">
-          <Sidebar collapsed={collapsed} onToggle={toggle} />
+        <div className="min-h-dvh bg-shell">
+          <header className="sticky top-0 z-40 grid h-12 grid-cols-[auto_1fr_auto] items-center gap-2 bg-shell pr-2 pl-3 sm:pr-3 lg:pl-0">
+            <Link href={homeHref(user.modules)} aria-label="Inbounderz WorkHub home" className="flex items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring lg:w-[68px] lg:justify-center xl:w-auto xl:justify-start xl:pl-[18px]">
+              <Logo inline />
+            </Link>
+            <div className="flex min-w-0 items-center justify-center gap-1">
+              <HistoryButtons />
+              <GlobalSearch />
+            </div>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <QuickActions />
+              {hasModule(user.modules, "projects", "my-tasks", "tickets") ? <CalendarMenu /> : null}
+              {hasModule(user.modules, "notifications") ? <NotificationsMenu /> : null}
+              <UserMenu />
+            </div>
+          </header>
 
-          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-            <SheetContent side="left" className="flex w-72 flex-col gap-0 bg-sidebar p-0">
-              <SheetHeader className="h-16 justify-center border-b px-4">
-                <SheetTitle asChild>
-                  <div>
-                    <Logo />
-                  </div>
-                </SheetTitle>
-              </SheetHeader>
-              <SidebarNav onNavigate={() => setMobileOpen(false)} />
-            </SheetContent>
-          </Sheet>
-
-          <div className="flex min-w-0 flex-1 flex-col">
-            <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b bg-background/85 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/70 sm:px-6">
-              <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
-                <Menu />
-              </Button>
-              <div className="flex min-w-0 flex-1 items-center">
-                <GlobalSearch />
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {hasModule(user.modules, "notifications") ? <NotificationsMenu /> : null}
-                <UserMenu />
-              </div>
-            </header>
-            <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+          <div className="flex">
+            <AppRail />
+            <main className="min-h-[calc(100dvh-3rem)] min-w-0 flex-1 bg-background lg:rounded-tl-lg lg:border-t lg:border-l">
+              {/* Full width like Teams; capped only on very large screens so lines stay readable. */}
+              <div className="mx-auto w-full max-w-[1920px] px-4 pt-5 pb-24 sm:px-5 lg:px-6 lg:pb-8 2xl:px-8">{children}</div>
+            </main>
           </div>
+
+          <MobileTabBar />
         </div>
         {hasModule(user.modules, "projects") ? <><CloseProjectReminder /><PostReminders /></> : null}
       </SWRConfig>

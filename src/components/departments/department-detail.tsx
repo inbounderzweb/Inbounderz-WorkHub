@@ -51,7 +51,7 @@ export function DepartmentDetail({ id }: { id: string }) {
 
   if (error) {
     return (
-      <div className="rounded-xl border bg-card">
+      <div className="rounded-lg bg-card shadow-card">
         <ErrorState
           title={error.status === 404 ? "Department not found" : "Couldn't load this department"}
           message={error.status === 404 ? "It doesn't exist or isn't visible to you." : error.message}
@@ -74,7 +74,7 @@ export function DepartmentDetail({ id }: { id: string }) {
         <ArrowLeft className="size-4" /> Departments
       </Link>
 
-      <section className="overflow-hidden rounded-xl border bg-card shadow-xs">
+      <section className="overflow-hidden rounded-lg bg-card shadow-card">
         <div className="h-1.5" style={{ backgroundColor: d.color }} />
         <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 items-start gap-4">
@@ -252,13 +252,13 @@ export function DepartmentDetail({ id }: { id: string }) {
         ) : null}
 
         <TabsContent value="tasks">
-          <div className="overflow-hidden rounded-xl border bg-card">
+          <div className="overflow-hidden rounded-lg bg-card shadow-card">
             <TaskList tasks={d.recentTasks} emptyTitle="No open tasks" emptyDescription="This department has no open work right now." />
           </div>
         </TabsContent>
 
         <TabsContent value="projects">
-          <div className="overflow-hidden rounded-xl border bg-card">
+          <div className="overflow-hidden rounded-lg bg-card shadow-card">
             {d.projects.length ? (
               <ul className="divide-y">
                 {d.projects.map((p) => (

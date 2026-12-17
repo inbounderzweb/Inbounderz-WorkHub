@@ -68,11 +68,11 @@ export function DuplicateReviewsView() {
         </SelectContent>
       </Select>
 
-      {error ? <div className="rounded-xl border bg-card"><ErrorState message={error.message} onRetry={() => mutate()} /></div> : isLoading && !data ? <TableSkeleton cols={4} /> : !data?.items.length ? (
+      {error ? <div className="rounded-lg bg-card shadow-card"><ErrorState message={error.message} onRetry={() => mutate()} /></div> : isLoading && !data ? <TableSkeleton cols={4} /> : !data?.items.length ? (
         <div className="rounded-xl border border-dashed bg-card"><EmptyState icon={GitMerge} title="Nothing to review" description="Possible duplicates found during creation or import appear here." /></div>
       ) : (
         <>
-          <ul className="divide-y rounded-xl border bg-card">
+          <ul className="divide-y rounded-lg bg-card shadow-card">
             {data.items.map((r) => (
               <li key={r.id} className="space-y-3 p-4">
                 <div className="grid gap-3 sm:grid-cols-2"><ClientRef c={r.clientA} /><ClientRef c={r.clientB} /></div>

@@ -19,7 +19,7 @@ export function CardGridSkeleton({ count = 6 }: { count?: number }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
       {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="space-y-4 rounded-xl border bg-card p-5">
+        <div key={i} className="space-y-4 rounded-lg bg-card shadow-card p-5">
           <div className="flex items-center gap-3">
             <Skeleton className="size-10 rounded-lg" />
             <div className="flex-1 space-y-2">

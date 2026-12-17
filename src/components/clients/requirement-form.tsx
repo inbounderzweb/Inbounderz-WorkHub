@@ -151,7 +151,7 @@ function Field({ spec, value, onChange, error, disabled, id }: { spec: FieldSpec
               <button
                 key={o.value} type="button" role="radio" aria-checked={on} disabled={disabled}
                 onClick={() => onChange(on ? null : o.value)}
-                className={cn("flex items-center gap-2 rounded-lg border px-2.5 py-1 text-sm transition-colors disabled:opacity-50", on && "border-primary/40 bg-primary/5")}
+                className={cn("flex items-center gap-2 rounded-lg border px-2.5 py-1 text-sm transition-colors disabled:opacity-50", on && "ring-1 ring-primary/40 bg-primary/5")}
               >
                 <span className={cn("grid size-4 place-items-center rounded-full border", on && "border-primary")}>{on ? <span className="size-2 rounded-full bg-primary" /> : null}</span>
                 {o.label}
@@ -293,7 +293,7 @@ function RequirementCard({ idPrefix, draft, index, open, onToggle, onChange, onR
   const errorCount = Object.keys(errors).length;
   const amount = draft.serviceType === "SEM" ? (draft.adSpend ? `${formatMoney(Number(draft.adSpend), draft.currency)} ad spend` : "") : draft.proposedBudget ? formatMoney(Number(draft.proposedBudget), draft.currency) : "";
   return (
-    <li className={cn("rounded-xl border bg-card", errorCount && "border-destructive/50")}>
+    <li className={cn("rounded-lg bg-card shadow-card", errorCount && "ring-1 ring-destructive/50")}>
       <div className="flex items-center gap-2 px-3 py-2.5">
         <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={`${idPrefix}-body-${draft.key}`} className="flex min-w-0 flex-1 items-center gap-3 text-left">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted"><Icon className="size-4" /></span>
@@ -380,7 +380,7 @@ export function RequirementsEditor({ value, onChange, errors = {}, prefix = "req
           const name = svc?.name ?? serviceLabel(t);
           return (
             <div key={t} className="relative flex items-stretch">
-            <button type="button" disabled={disabled} onClick={() => add(t)} title={`Add ${name}`} className={cn("flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border bg-card p-2.5 text-left text-sm transition-colors hover:bg-muted/60 disabled:opacity-50", n && "border-primary/40 bg-primary/5", isAdmin && svc && "pr-9")}>
+            <button type="button" disabled={disabled} onClick={() => add(t)} title={`Add ${name}`} className={cn("flex min-w-0 flex-1 items-center gap-2.5 rounded-lg bg-card shadow-card p-2.5 text-left text-sm transition-colors hover:bg-muted/60 disabled:opacity-50", n && "ring-1 ring-primary/40 bg-primary/5", isAdmin && svc && "pr-9")}>
               <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted"><Icon className="size-4" /></span>
               <span className="min-w-0 flex-1 leading-tight">
                 <span className="line-clamp-2 font-medium break-words">{name.replace(isCustomService(t) ? "" : / \(.*\)/, "")}</span>

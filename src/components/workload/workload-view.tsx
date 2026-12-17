@@ -114,7 +114,7 @@ export function WorkloadView() {
               disabled={!overview}
               onClick={() => setCategory(key === "TOTAL" || active ? "" : key)}
               aria-pressed={active}
-              className={cn("rounded-xl border bg-card p-4 text-left shadow-xs transition-colors hover:bg-accent/30 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none", active && "ring-2 ring-primary/60")}
+              className={cn("rounded-lg bg-card shadow-card p-4 text-left shadow-xs transition-colors hover:bg-accent/30 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none", active && "ring-2 ring-primary/60")}
             >
               {!overview ? <Skeleton className="h-16" /> : (
                 <div className="flex items-start justify-between gap-2">
@@ -151,7 +151,7 @@ export function WorkloadView() {
       </div>
 
       {/* Table */}
-      <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
+      <div className="overflow-hidden rounded-lg bg-card shadow-card">
         <div className="flex flex-col gap-2 border-b p-3 lg:flex-row lg:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />

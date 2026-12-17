@@ -33,7 +33,7 @@ export function ProjectClosePanel({ project, onClosed }: { project: ProjectDetai
   ];
 
   return (
-    <section id={ANCHOR} aria-label="Close project" className={cn("flex flex-col gap-4 rounded-xl border bg-card p-5 sm:flex-row sm:items-center sm:justify-between", c.ready && "border-2 border-primary")}>
+    <section id={ANCHOR} aria-label="Close project" className={cn("flex flex-col gap-4 rounded-lg bg-card shadow-card p-5 sm:flex-row sm:items-center sm:justify-between", c.ready && "border-2 border-primary")}>
       <div className="space-y-2">
         <h2 className="font-semibold">{c.ready ? "All work is done. Verify and close this project." : "Close project"}</h2>
         <ul className="space-y-1 text-sm">

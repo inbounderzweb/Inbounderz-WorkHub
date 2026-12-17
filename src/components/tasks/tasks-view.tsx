@@ -368,7 +368,7 @@ export function TasksView({
         />
       ) : null}
 
-      <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
+      <div className="overflow-hidden rounded-lg bg-card shadow-card">
         <div className="flex flex-col gap-2 border-b p-3">
           <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
             <div className="relative flex-1">

@@ -77,7 +77,7 @@ function RolesPanel() {
     <div className="space-y-6">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {data.map((r) => (
-          <div key={r.id} className="rounded-xl border bg-card p-4 shadow-xs">
+          <div key={r.id} className="rounded-lg bg-card shadow-card p-4 shadow-xs">
             <RoleBadge role={r.key} name={r.name} />
             <p className="tabular mt-3 text-2xl font-semibold">{r.users}</p>
             <p className="text-xs text-muted-foreground">{r.activeUsers} active users</p>
@@ -85,7 +85,7 @@ function RolesPanel() {
           </div>
         ))}
       </div>
-      <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
+      <div className="overflow-hidden rounded-lg bg-card shadow-card">
         <div className="border-b px-4 py-3">
           <p className="text-sm font-semibold">Permission matrix</p>
           <p className="text-xs text-muted-foreground">Enforced on the server for every request. Click a cell to grant or revoke a permission; you&rsquo;ll be asked to confirm. Super Admin and the settings/audit permissions are fixed.</p>
@@ -194,7 +194,7 @@ function AuditPanel() {
   );
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
+    <div className="overflow-hidden rounded-lg bg-card shadow-card">
       <div className="flex flex-col gap-2 border-b p-3 sm:flex-row">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />

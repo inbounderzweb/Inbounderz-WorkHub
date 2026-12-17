@@ -12,7 +12,7 @@ export default async function ForbiddenPage({ searchParams }: PageProps<"/forbid
   const moduleOff = reason === "module";
   const home = homeHref(user.modules);
   return (
-    <div className="flex flex-col items-center justify-center gap-4 rounded-xl border bg-card px-6 py-20 text-center">
+    <div className="flex flex-col items-center justify-center gap-4 rounded-lg bg-card shadow-card px-6 py-20 text-center">
       <span className="flex size-12 items-center justify-center rounded-full bg-red-50 text-red-600">
         <ShieldX className="size-6" />
       </span>

@@ -22,7 +22,7 @@ export function Panel({
   children: React.ReactNode;
 }) {
   return (
-    <section className={cn("flex flex-col overflow-hidden rounded-xl border bg-card shadow-xs", className)}>
+    <section className={cn("flex flex-col overflow-hidden rounded-lg bg-card shadow-card", className)}>
       <header className="flex items-start justify-between gap-3 border-b px-4 py-3.5">
         <div className="min-w-0">
           <h2 className="truncate text-sm font-semibold">{title}</h2>

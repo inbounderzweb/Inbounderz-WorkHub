@@ -23,7 +23,7 @@ export function JobRolesView() {
     <div className="space-y-5">
       <PageHeader title="Job Roles" description="The roles in each department, offered when adding or editing an employee." />
       {error ? (
-        <div className="rounded-xl border bg-card">
+        <div className="rounded-lg bg-card shadow-card">
           <ErrorState message={error.message} onRetry={() => mutate()} />
         </div>
       ) : isLoading || !data ? (
@@ -96,7 +96,7 @@ function DepartmentRoles({ department, onSaved }: { department: DepartmentOption
   }
 
   return (
-    <section className="overflow-hidden rounded-xl border bg-card shadow-xs" aria-label={department.name}>
+    <section className="overflow-hidden rounded-lg bg-card shadow-card" aria-label={department.name}>
       <div className="h-1" style={{ backgroundColor: department.color }} />
       <header className="flex items-center justify-between gap-3 border-b px-4 py-3">
         <div className="min-w-0">

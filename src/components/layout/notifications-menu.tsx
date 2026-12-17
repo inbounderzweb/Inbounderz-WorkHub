@@ -85,16 +85,16 @@ export function NotificationsMenu() {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative" aria-label={`Notifications${unread ? ` (${unread} unread)` : ""}`}>
-          <Bell className="size-4.5" />
+        <Button variant="ghost" size="icon" className="relative hover:bg-background/70 hover:text-primary aria-expanded:bg-background/70 aria-expanded:text-primary" aria-label={`Notifications${unread ? ` (${unread} unread)` : ""}`}>
+          <Bell className="size-5 stroke-[1.75]" />
           {unread > 0 ? (
-            <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+            <span className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-white ring-2 ring-shell">
               {unread > 9 ? "9+" : unread}
             </span>
           ) : null}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(92vw,380px)] p-0">
+      <PopoverContent align="end" className="w-[min(92vw,380px)] p-0 shadow-flyout">
         <div className="flex items-center justify-between border-b px-4 py-3">
           <p className="text-sm font-semibold">Notifications</p>
           <div className="flex items-center gap-1">

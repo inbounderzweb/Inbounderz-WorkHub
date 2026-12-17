@@ -67,7 +67,7 @@ export function CalendarDayPanel({ date, today, posts, tasks, canCreate, onAdd, 
   const done = posts.filter((p) => p.status === "POSTED").length;
 
   return (
-    <aside className="flex max-h-[42rem] flex-col self-start overflow-hidden rounded-xl border bg-card" aria-live="polite">
+    <aside className="flex max-h-[42rem] flex-col self-start overflow-hidden rounded-lg bg-card shadow-card" aria-live="polite">
       <header className="flex items-center justify-between gap-2 border-b p-3">
         <div>
           <h3 className="text-sm font-semibold">{formatDay(date, "EEEE, d MMMM")}</h3>

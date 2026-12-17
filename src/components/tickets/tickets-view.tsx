@@ -194,7 +194,7 @@ export function TicketsView({ initialScope, embedded = false, assignedOnly = fal
 
       {scope === "employee" && queues ? <TeamWorkload rows={queues} selected={employeeId} onSelect={(id) => { setEmployee(id); setPage(1); }} /> : null}
 
-      <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
+      <div className="overflow-hidden rounded-lg bg-card shadow-card">
         <div className="space-y-2 border-b p-3">
           {!assignedOnly ? <Tabs value={scope} onValueChange={(v) => changeScope(v as Scope)}>
             <TabsList className="h-auto flex-wrap">

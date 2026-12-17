@@ -93,7 +93,7 @@ export function DepartmentsView() {
       </div>
 
       {error ? (
-        <div className="rounded-xl border bg-card">
+        <div className="rounded-lg bg-card shadow-card">
           <ErrorState message={error.message} onRetry={() => mutate()} />
         </div>
       ) : isLoading && !data ? (
@@ -117,7 +117,7 @@ export function DepartmentsView() {
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {data.items.map((d) => (
-              <article key={d.id} className="group relative flex flex-col overflow-hidden rounded-xl border bg-card shadow-xs transition hover:border-primary/40 hover:shadow-sm">
+              <article key={d.id} className="group relative flex flex-col overflow-hidden rounded-lg bg-card shadow-card transition-shadow hover:shadow-flyout">
                 <div className="h-1" style={{ backgroundColor: d.color }} />
                 <div className="flex flex-1 flex-col gap-4 p-5">
                   <div className="flex items-start gap-3">
@@ -189,7 +189,7 @@ export function DepartmentsView() {
             ))}
           </div>
           {data.totalPages > 1 ? (
-            <div className="rounded-xl border bg-card">
+            <div className="rounded-lg bg-card shadow-card">
               <DataPagination page={data.page} pageSize={data.pageSize} total={data.total} totalPages={data.totalPages} onPageChange={setPage} label="departments" />
             </div>
           ) : null}

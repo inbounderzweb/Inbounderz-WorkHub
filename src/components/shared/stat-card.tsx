@@ -32,12 +32,12 @@ export function StatCard({
   const body = (
     <div
       className={cn(
-        "group flex h-full items-start justify-between gap-3 rounded-xl border bg-card p-4 shadow-xs transition-colors",
-        href && "hover:border-primary/40 hover:bg-accent/30"
+        "group flex h-full items-start justify-between gap-3 rounded-lg bg-card p-4 shadow-card transition-shadow",
+        href && "hover:shadow-flyout"
       )}
     >
       <div className="min-w-0 space-y-1">
-        <p className="truncate text-xs font-medium text-muted-foreground uppercase tracking-wide">{label}</p>
+        <p className="truncate text-xs font-semibold text-muted-foreground">{label}</p>
         <p className="tabular text-2xl font-semibold tracking-tight">{value}</p>
         {hint ? <p className="truncate text-xs text-muted-foreground">{hint}</p> : null}
       </div>
@@ -47,7 +47,7 @@ export function StatCard({
     </div>
   );
   return href ? (
-    <Link href={href} className="block rounded-xl focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
+    <Link href={href} className="block rounded-lg focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
       {body}
     </Link>
   ) : (
@@ -57,7 +57,7 @@ export function StatCard({
 
 export function StatCardSkeleton() {
   return (
-    <div className="flex items-start justify-between rounded-xl border bg-card p-4">
+    <div className="flex items-start justify-between rounded-lg bg-card p-4 shadow-card">
       <div className="space-y-2">
         <Skeleton className="h-3 w-24" />
         <Skeleton className="h-7 w-14" />
