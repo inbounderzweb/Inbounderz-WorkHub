@@ -33,6 +33,48 @@ type ListQuery = z.output<typeof employeeListQuerySchema>;
 const toDate = (s: string | null | undefined) => (s ? new Date(`${s}T00:00:00.000Z`) : null);
 const nullIfEmpty = (s: string | null | undefined) => (s ? s : null);
 
+/* ------------------------------------------------------------------ */
+/* Department leadership seats                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Roles that occupy a seat on their primary department. Each department has
+ * one seat per role, so a second holder is refused until the first is removed.
+ */
+const LEADERSHIP_SEATS = {
+  DEPARTMENT_HEAD: { field: "head", label: "department head" },
+  TEAM_LEADER: { field: "teamLeaders", label: "team leader" },
+  PROJECT_MANAGER: { field: "projectManagers", label: "project manager" },
+} as const satisfies Partial<Record<RoleKey, { field: string; label: string }>>;
+type SeatRole = keyof typeof LEADERSHIP_SEATS;
+const seatFor = (role: RoleKey | null | undefined) =>
+  role && role in LEADERSHIP_SEATS ? LEADERSHIP_SEATS[role as SeatRole] : null;
+
+/** Refuses the change when the department's seat for this role is held by someone else. */
+async function assertSeatFree(role: RoleKey, departmentId: string | null, userId: string | null) {
+  const seat = seatFor(role);
+  if (!seat || !departmentId) return;
+  const dept = await Department.findById(departmentId)
+    .select("name head teamLeaders projectManagers")
+    .populate(seat.field, "name")
+    .lean<any>();
+  if (!dept) return;
+  const holders: { _id: Types.ObjectId; name: string }[] = [dept[seat.field]].flat().filter(Boolean);
+  const other = holders.find((h) => h._id.toString() !== userId);
+  if (other) {
+    const msg = `${dept.name} already has a ${seat.label} (${other.name}). Remove them as ${seat.label} first — only one is allowed at a time.`;
+    throw conflict(msg, { role: msg });
+  }
+}
+
+/** Puts the user in their department's seat for their role. */
+async function takeSeat(role: RoleKey, departmentId: Types.ObjectId | string | null, userId: Types.ObjectId) {
+  const seat = seatFor(role);
+  if (!seat || !departmentId) return;
+  const update = seat.field === "head" ? { $set: { head: userId } } : { $addToSet: { [seat.field]: userId } };
+  await Department.updateOne({ _id: departmentId }, update);
+}
+
 async function toEmployeeDTO(u: any): Promise<EmployeeDTO> {
   const role = await getRoleById(u.role);
   return {
@@ -274,6 +316,7 @@ export async function createEmployee(actor: CurrentUser, input: CreateInput): Pr
     fieldErrors.employeeId = "This employee ID is already in use";
   }
   if (Object.keys(fieldErrors).length) throw conflict(Object.values(fieldErrors)[0], fieldErrors);
+  await assertSeatFree(input.role, nullIfEmpty(input.department), null);
 
   const role = await getRoleByKey(input.role);
   const employeeId = input.employeeId || (await generateEmployeeId());
@@ -293,6 +336,7 @@ export async function createEmployee(actor: CurrentUser, input: CreateInput): Pr
     status: input.status,
     createdBy: oid(actor.id),
   });
+  await takeSeat(input.role, created.department ?? null, created._id);
 
   await recordAudit({
     actorId: actor.id,
@@ -400,6 +444,15 @@ export async function updateEmployee(actor: CurrentUser, id: string, input: Upda
     if (input.status === "INACTIVE") update.sessionVersion = (target.sessionVersion ?? 0) + 1;
   }
 
+  // One head / team leader / project manager per department.
+  const deptChanged = update.department !== undefined;
+  const finalRole = newRoleKey ?? (currentRole?.key as RoleKey | undefined) ?? null;
+  const oldDept = target.department ? target.department.toString() : null;
+  const finalDept = deptChanged ? (update.department ? String(update.department) : null) : oldDept;
+  const finalStatus = (update.status as UserStatus | undefined) ?? target.status;
+  const claimsSeat = !!finalRole && (newRoleKey !== null || deptChanged) && finalStatus === "ACTIVE";
+  if (claimsSeat) await assertSeatFree(finalRole, finalDept, target._id.toString());
+
   if (!Object.keys(update).length) {
     const same = await User.findById(id).populate("department", DEPT_REF_FIELDS).populate("reportingManager", USER_REF_FIELDS).lean();
     return toEmployeeDTO(same);
@@ -419,6 +472,15 @@ export async function updateEmployee(actor: CurrentUser, id: string, input: Upda
   if (newRoleKey && newRoleKey !== "DEPARTMENT_HEAD" && newRoleKey !== "SUPER_ADMIN") {
     await Department.updateMany({ head: target._id }, { $set: { head: null } });
   }
+  if (newRoleKey && newRoleKey !== "PROJECT_MANAGER") {
+    await Department.updateMany({ projectManagers: target._id }, { $pull: { projectManagers: target._id } });
+  }
+  // Moving to another department gives up the seat on the old one.
+  if (deptChanged && oldDept && oldDept !== finalDept) {
+    await Department.updateOne({ _id: oldDept, head: target._id }, { $set: { head: null } });
+    await Department.updateOne({ _id: oldDept }, { $pull: { projectManagers: target._id } });
+  }
+  if (claimsSeat && finalRole) await takeSeat(finalRole, finalDept, target._id);
 
   const changes = diffFields(before, update, [
     "name", "email", "phone", "employeeId", "designation", "department", "reportingManager", "joiningDate", "status",

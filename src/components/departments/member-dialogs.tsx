@@ -132,7 +132,7 @@ export function TeamLeadersDialog({
     setPending(true);
     try {
       await api(`/api/departments/${department.id}`, { method: "PATCH", body: { teamLeaders: selected } });
-      toast.success("Team leaders updated");
+      toast.success("Team leader updated");
       onDone();
       onOpenChange(false);
     } catch (err) {
@@ -146,10 +146,10 @@ export function TeamLeadersDialog({
     <Dialog open={open} onOpenChange={(o) => !pending && onOpenChange(o)}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Team leaders</DialogTitle>
-          <DialogDescription>Choose active Team Leaders who belong to {department.name}.</DialogDescription>
+          <DialogTitle>Team leader</DialogTitle>
+          <DialogDescription>Choose the active Team Leader for {department.name}. Only one is allowed at a time.</DialogDescription>
         </DialogHeader>
-        <EmployeePicker multiple options={options} loading={isLoading} value={selected} onChange={setSelected} placeholder="Select team leaders" emptyText="No eligible Team Leaders in this department." />
+        <EmployeePicker options={options} loading={isLoading} value={selected[0] ?? null} onChange={(v) => setSelected(v ? [v] : [])} allowClear placeholder="Select a team leader" emptyText="No eligible Team Leaders in this department." />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>Cancel</Button>
           <Button onClick={submit} disabled={pending}>

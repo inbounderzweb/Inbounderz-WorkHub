@@ -20,8 +20,10 @@ const departmentFields = {
     // Drops blank rows and case-insensitive repeats, keeping the order entered.
     .transform((roles) => [...new Map(roles.filter(Boolean).map((r) => [r.toLowerCase(), r])).values()]),
   head: optionalObjectId,
-  teamLeaders: z.array(objectId).max(50),
-  projectManagers: z.array(objectId).max(20),
+  /** One team leader per department; remove the current one before assigning another. */
+  teamLeaders: z.array(objectId).max(1, "Only one team leader is allowed per department. Remove the current one first."),
+  /** One project manager per department; remove the current one before assigning another. */
+  projectManagers: z.array(objectId).max(1, "Only one project manager is allowed per department. Remove the current one first."),
   status: z.enum(DEPARTMENT_STATUSES),
   color: z.string().regex(/^#[0-9a-f]{6}$/i, "Invalid color"),
   /** Dashboard modules employees of this department can see. */

@@ -152,22 +152,22 @@ export function DepartmentFormDialog({
               )}
             />
           </FormRow>
-          <FormRow label="Team leaders" htmlFor="d-leaders" error={e.teamLeaders?.message} description="Active Team Leaders in this department or not yet assigned to one." className="sm:col-span-2">
+          <FormRow label="Team leader" htmlFor="d-leaders" error={e.teamLeaders?.message} description="One per department. Active Team Leaders in this department or not yet assigned to one." className="sm:col-span-2">
             <Controller
               control={control}
               name="teamLeaders"
               render={({ field }) => (
-                <EmployeePicker id="d-leaders" multiple options={leaderOptions} loading={leadersLoading} value={field.value ?? []} onChange={field.onChange} placeholder="Select team leaders" emptyText="No eligible Team Leaders." invalid={!!e.teamLeaders} />
+                <EmployeePicker id="d-leaders" options={leaderOptions} loading={leadersLoading} value={field.value?.[0] ?? null} onChange={(v) => field.onChange(v ? [v] : [])} allowClear placeholder="Select a team leader" emptyText="No eligible Team Leaders." invalid={!!e.teamLeaders} />
               )}
             />
           </FormRow>
           {me.role === "SUPER_ADMIN" ? (
-            <FormRow label="Ticket approvers (Project Managers)" htmlFor="d-pms" error={e.projectManagers?.message} description="They approve and assign tickets raised to this department. Without one, only a Super Admin can triage." className="sm:col-span-2">
+            <FormRow label="Ticket approver (Project Manager)" htmlFor="d-pms" error={e.projectManagers?.message} description="One per department. They approve and assign tickets raised to this department. Without one, only a Super Admin can triage." className="sm:col-span-2">
               <Controller
                 control={control}
                 name="projectManagers"
                 render={({ field }) => (
-                  <EmployeePicker id="d-pms" multiple options={pms} loading={pmsLoading} value={field.value ?? []} onChange={field.onChange} placeholder="Select project managers" emptyText="No active Project Managers." invalid={!!e.projectManagers} />
+                  <EmployeePicker id="d-pms" options={pms} loading={pmsLoading} value={field.value?.[0] ?? null} onChange={(v) => field.onChange(v ? [v] : [])} allowClear placeholder="Select a project manager" emptyText="No active Project Managers." invalid={!!e.projectManagers} />
                 )}
               />
             </FormRow>
