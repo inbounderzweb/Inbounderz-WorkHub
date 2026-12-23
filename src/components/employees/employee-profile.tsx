@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import { formatPhone } from "@/components/shared/phone-input";
 import { day } from "@/lib/dates";
 import Link from "next/link";
@@ -36,7 +37,6 @@ import { TaskList } from "@/components/shared/task-list";
 import { Panel } from "@/components/dashboard/panel";
 import { fetcher } from "@/lib/http";
 import type { EmployeeDetailDTO } from "@/types/dto";
-import { EmployeeFormDialog } from "./employee-form-dialog";
 import { MyWork } from "./my-work";
 import { EmployeeStatusDialog, ResetPasswordDialog } from "./employee-actions";
 
@@ -63,7 +63,7 @@ export function EmployeeProfile({
 }) {
   const key = self ? "/api/me" : `/api/employees/${employeeId}`;
   const { data: e, error, isLoading, mutate } = useSWR<EmployeeDetailDTO>(key, fetcher);
-  const [editOpen, setEditOpen] = useState(false);
+  const openForm = useOpenForm();
   const [statusOpen, setStatusOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
 
@@ -102,7 +102,7 @@ export function EmployeeProfile({
             <RoleBadge role={e.role?.key} name={e.role?.name} />
             <UserStatusBadge status={e.status} />
             {e.can.edit ? (
-              <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
+              <Button variant="outline" size="sm" onClick={() => openForm(`/employees/${e.id}/edit`)}>
                 <Pencil /> Edit
               </Button>
             ) : null}
@@ -260,7 +260,6 @@ export function EmployeeProfile({
         </>
       )}
 
-      {e.can.edit ? <EmployeeFormDialog open={editOpen} onOpenChange={setEditOpen} employee={e} onSaved={() => mutate()} /> : null}
       <EmployeeStatusDialog employee={statusOpen ? e : null} onOpenChange={setStatusOpen} onDone={() => mutate()} />
       {e.can.resetPassword ? <ResetPasswordDialog employee={e} open={resetOpen} onOpenChange={setResetOpen} /> : null}
     </div>

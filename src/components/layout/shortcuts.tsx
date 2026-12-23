@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Keyboard, SquarePen } from "lucide-react";
@@ -7,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCurrentUser } from "@/components/providers/user-provider";
-import { TicketFormDialog } from "@/components/tickets/ticket-form-dialog";
 import { hasModule } from "@/lib/modules";
 import { hasPermission } from "@/lib/permissions";
 import { useNav } from "./app-rail";
@@ -58,7 +58,7 @@ export function QuickActions() {
   const user = useCurrentUser();
   const { pinned } = useNav();
   const mac = useIsMac();
-  const [ticketOpen, setTicketOpen] = useState(false);
+  const openForm = useOpenForm();
   const [helpOpen, setHelpOpen] = useState(false);
   const canRaise = hasPermission(user, "ticket:create") && hasModule(user.modules, "tickets");
   const canCalendar = hasModule(user.modules, "projects", "my-tasks", "tickets");
@@ -80,11 +80,11 @@ export function QuickActions() {
         return;
       }
       if (e.shiftKey && e.code === "KeyC" && canCalendar) { e.preventDefault(); window.dispatchEvent(new Event(OPEN_CALENDAR_EVENT)); return; }
-      if (e.shiftKey && e.code === "KeyN" && canRaise) { e.preventDefault(); setTicketOpen(true); }
+      if (e.shiftKey && e.code === "KeyN" && canRaise) { e.preventDefault(); openForm("/tickets/new"); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pinned, router, canRaise, canCalendar]);
+  }, [pinned, router, canRaise, canCalendar, openForm]);
 
   const groups: { title: string; rows: [string[], string][] }[] = [
     {
@@ -113,7 +113,7 @@ export function QuickActions() {
       {canRaise ? (
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" className={titleBarButton} aria-label="Raise a ticket" onClick={() => setTicketOpen(true)}>
+            <Button variant="ghost" size="icon" className={titleBarButton} aria-label="Raise a ticket" onClick={() => openForm("/tickets/new")}>
               <SquarePen className="size-5 stroke-[1.75]" />
             </Button>
           </TooltipTrigger>
@@ -128,8 +128,6 @@ export function QuickActions() {
         </TooltipTrigger>
         <TooltipContent>Keyboard shortcuts ({mod}+.)</TooltipContent>
       </Tooltip>
-
-      {canRaise ? <TicketFormDialog open={ticketOpen} onOpenChange={setTicketOpen} onSaved={(t) => router.push(`/tickets/${t.id}`)} /> : null}
 
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
         <DialogContent className="sm:max-w-lg">

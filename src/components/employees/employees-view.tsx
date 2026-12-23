@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import { day } from "@/lib/dates";
 import Link from "next/link";
 import { useState } from "react";
@@ -30,7 +31,6 @@ import { fetcher, qs } from "@/lib/http";
 import { DEFAULT_PAGE_SIZE, ROLE_KEYS, ROLE_META } from "@/lib/constants";
 import { ASSIGNABLE_ROLES } from "@/lib/permissions";
 import type { EmployeeDTO, Paginated } from "@/types/dto";
-import { EmployeeFormDialog } from "./employee-form-dialog";
 import { EmployeeStatusDialog } from "./employee-actions";
 
 const ALL = "__all";
@@ -63,8 +63,8 @@ export function EmployeesView({
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const search = useDebounce(q, 300);
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [editing, setEditing] = useState<EmployeeDTO | null>(null);
+  const openForm = useOpenForm();
+  
   const [statusTarget, setStatusTarget] = useState<EmployeeDTO | null>(null);
 
   const key = `/api/employees${qs({ q: search, department, role, status, sort, page, pageSize })}`;
@@ -102,7 +102,7 @@ export function EmployeesView({
           }
           actions={
             canCreate ? (
-              <Button onClick={() => setCreateOpen(true)}>
+              <Button onClick={() => openForm("/employees/new", { department: lockedDepartment })}>
                 <UserPlus /> Add employee
               </Button>
             ) : null
@@ -201,7 +201,7 @@ export function EmployeesView({
                   Clear filters
                 </Button>
               ) : canCreate && !embedded ? (
-                <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <Button size="sm" onClick={() => openForm("/employees/new", { department: lockedDepartment })}>
                   <UserPlus /> Add employee
                 </Button>
               ) : null
@@ -268,7 +268,7 @@ export function EmployeesView({
                             </Link>
                           </DropdownMenuItem>
                           {canManageRow(e) ? (
-                            <DropdownMenuItem onSelect={() => setEditing(e)}>
+                            <DropdownMenuItem onSelect={() => openForm(`/employees/${e.id}/edit`)}>
                               <Pencil /> Edit
                             </DropdownMenuItem>
                           ) : null}
@@ -304,8 +304,6 @@ export function EmployeesView({
         )}
       </div>
 
-      <EmployeeFormDialog open={createOpen} onOpenChange={setCreateOpen} defaultDepartmentId={lockedDepartment} onSaved={() => mutate()} />
-      <EmployeeFormDialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)} employee={editing ?? undefined} onSaved={() => mutate()} />
       <EmployeeStatusDialog employee={statusTarget} onOpenChange={(o) => !o && setStatusTarget(null)} onDone={() => mutate()} />
     </div>
   );

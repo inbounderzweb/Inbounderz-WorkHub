@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
@@ -33,7 +34,6 @@ import { ClientApprovalDialog } from "./client-approval-dialog";
 import { ClientApprovalStage, ClientStatusActions } from "./client-approval-stage";
 import { ClientDepartments } from "./client-departments";
 import { ClientStageBadge } from "./client-badges";
-import { ClientFormDialog } from "./client-form-dialog";
 import { ClientRequirements } from "./client-requirements";
 
 const stamp = (iso: string) => format(new Date(iso), "d MMM yyyy, HH:mm");
@@ -209,7 +209,7 @@ function History({ clientId }: { clientId: string }) {
 
 export function ClientDetail({ id }: { id: string }) {
   const { data: c, error, isLoading, mutate } = useSWR<ClientDTO>(`/api/clients/${id}`, fetcher);
-  const [editOpen, setEditOpen] = useState(false);
+  const openForm = useOpenForm();
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [approveOpen, setApproveOpen] = useState(false);
   const [tab, setTab] = useState("overview");
@@ -236,7 +236,7 @@ export function ClientDetail({ id }: { id: string }) {
             <p className="text-sm text-muted-foreground"><span className="font-mono">{c.clientCode}</span>{c.businessCategory ? ` · ${c.businessCategory}` : ""}{c.migratedFromProjects ? " · imported from project records" : ""}</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {c.can?.update ? <Button variant="outline" onClick={() => setEditOpen(true)}><Pencil /> Edit</Button> : null}
+            {c.can?.update ? <Button variant="outline" onClick={() => openForm(`/clients/${c.id}/edit`)}><Pencil /> Edit</Button> : null}
             <ClientStatusActions client={c} canReview={me.role === "PROJECT_MANAGER" || me.role === "SUPER_ADMIN"} onChanged={() => mutate()} />
             {c.can?.changeStatus && isUnapprovedClient(c.status) && (me.role === "PROJECT_MANAGER" || me.role === "SUPER_ADMIN") ? <Button onClick={() => setApproveOpen(true)}><CheckCircle2 /> Approve</Button> : null}
             {c.can?.archive ? (
@@ -299,7 +299,6 @@ export function ClientDetail({ id }: { id: string }) {
         {full ? <TabsContent value="history"><History clientId={c.id} /></TabsContent> : null}
       </Tabs>
 
-      <ClientFormDialog open={editOpen} onOpenChange={setEditOpen} client={c} onSaved={() => mutate()} />
       {pendingProject ? <ProjectApprovalDialog projectId={pendingProject.id} open={approveOpen} onOpenChange={setApproveOpen} onApproved={() => { mutate(); }} /> : null}
       {!pendingProject ? <ClientApprovalDialog client={c} open={approveOpen} onOpenChange={setApproveOpen} onAssign={() => setTab("departments")} onApproved={() => { mutate(); setTab("projects"); }} /> : null}
       <ConfirmDialog

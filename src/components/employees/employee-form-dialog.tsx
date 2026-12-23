@@ -6,7 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import { Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormSurface, FormSurfaceContent, FormSurfaceDescription, FormSurfaceFooter, FormSurfaceHeader, FormSurfaceTitle, useFormDraft } from "@/components/shared/form-surface";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
@@ -82,6 +82,8 @@ export function EmployeeFormDialog({
   useEffect(() => {
     if (open) reset(defaults(employee, defaultDepartmentId));
   }, [open, employee, defaultDepartmentId, reset]);
+  // On a form page, keep what is typed so the person can leave and come back.
+  useFormDraft(form);
 
   const { data: departments, isLoading: deptLoading } = useDepartmentOptions(open);
   const { data: managers, isLoading: mgrLoading } = useEmployeeOptions({ status: "ACTIVE" }, open);
@@ -127,14 +129,14 @@ export function EmployeeFormDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{isEdit ? `Edit ${employee.name}` : "Add employee"}</DialogTitle>
-          <DialogDescription>
+    <FormSurface open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
+      <FormSurfaceContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
+        <FormSurfaceHeader>
+          <FormSurfaceTitle>{isEdit ? `Edit ${employee.name}` : "Add employee"}</FormSurfaceTitle>
+          <FormSurfaceDescription>
             {isEdit ? "Update employee details, role and reporting line." : "Create an account. The employee signs in with their email and the initial password."}
-          </DialogDescription>
-        </DialogHeader>
+          </FormSurfaceDescription>
+        </FormSurfaceHeader>
 
         <form id="employee-form" onSubmit={handleSubmit(onSubmit)} noValidate className="grid gap-4 sm:grid-cols-2">
           <FormRow label="Full name" htmlFor="name" required error={errors.name?.message}>
@@ -271,7 +273,7 @@ export function EmployeeFormDialog({
           ) : null}
         </form>
 
-        <DialogFooter>
+        <FormSurfaceFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={formState.isSubmitting}>
             Cancel
           </Button>
@@ -279,8 +281,8 @@ export function EmployeeFormDialog({
             {formState.isSubmitting ? <Spinner /> : null}
             {isEdit ? "Save changes" : "Create employee"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </FormSurfaceFooter>
+      </FormSurfaceContent>
+    </FormSurface>
   );
 }

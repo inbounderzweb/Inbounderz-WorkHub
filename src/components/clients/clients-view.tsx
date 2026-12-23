@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -20,7 +21,6 @@ import { DEFAULT_PAGE_SIZE, humanize } from "@/lib/constants";
 import { fetcher, qs } from "@/lib/http";
 import type { ClientDTO, Paginated } from "@/types/dto";
 import { ClientStageBadge } from "./client-badges";
-import { ClientFormDialog } from "./client-form-dialog";
 
 export function ClientsView() {
   const me = useCurrentUser();
@@ -31,7 +31,7 @@ export function ClientsView() {
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
-  const [createOpen, setCreateOpen] = useState(false);
+  const openForm = useOpenForm();
   const search = useDebounce(q, 300);
 
   const { data, error, isLoading, mutate } = useSWR<Paginated<ClientDTO>>(`/api/clients${qs({ q: search, status, page, pageSize })}`, fetcher, { keepPreviousData: true });
@@ -52,7 +52,7 @@ export function ClientsView() {
               </Button>
             ) : null}
             {canCreate ? (
-              <Button onClick={() => setCreateOpen(true)}>
+              <Button onClick={() => openForm("/clients/new")}>
                 <Plus /> New client
               </Button>
             ) : null}
@@ -84,7 +84,7 @@ export function ClientsView() {
             icon={Briefcase}
             title={filtersActive ? "No clients match your search" : "No clients yet"}
             description={!filtersActive && canCreate ? "Add a client to start a project proposal." : undefined}
-            action={!filtersActive && canCreate ? <Button size="sm" onClick={() => setCreateOpen(true)}><Plus /> New client</Button> : null}
+            action={!filtersActive && canCreate ? <Button size="sm" onClick={() => openForm("/clients/new")}><Plus /> New client</Button> : null}
           />
         </div>
       ) : (
@@ -125,7 +125,6 @@ export function ClientsView() {
         </>
       )}
 
-      <ClientFormDialog open={createOpen} onOpenChange={setCreateOpen} onSaved={(c) => { mutate(); router.push(`/clients/${c.id}`); }} />
     </div>
   );
 }

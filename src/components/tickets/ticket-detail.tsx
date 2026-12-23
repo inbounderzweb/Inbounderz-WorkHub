@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import { TimerConflictDialog, TimerPanel } from "@/components/tasks/task-timer";
 import Link from "next/link";
 import { useState } from "react";
@@ -24,7 +25,6 @@ import { api, ApiClientError, fetcher } from "@/lib/http";
 import { TASK_PRIORITIES, humanize } from "@/lib/constants";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { TicketActivityDTO, TicketDetailDTO } from "@/types/dto";
-import { TicketFormDialog } from "./ticket-form-dialog";
 import { CoReviewerPicker, ReviewerPicker } from "./reviewer-picker";
 import { ReviewStatusBadge } from "./review-status-badge";
 import { TicketTriagePanel } from "./ticket-triage";
@@ -171,7 +171,7 @@ const MESSAGES: Record<string, MessageAction> = {
 export function TicketDetail({ id }: { id: string }) {
   const { data: t, error, isLoading, mutate } = useSWR<TicketDetailDTO>(`/api/tickets/${id}`, fetcher);
   const [dialog, setDialog] = useState<MessageAction | null>(null);
-  const [editOpen, setEditOpen] = useState(false);
+  const openForm = useOpenForm();
   const [datesOpen, setDatesOpen] = useState(false);
   const [priorityOpen, setPriorityOpen] = useState(false);
   const [reviewerOpen, setReviewerOpen] = useState(false);
@@ -303,7 +303,7 @@ export function TicketDetail({ id }: { id: string }) {
               </>
             ) : null}
             {can.hold ? <Button variant="outline" onClick={() => setDialog(MESSAGES.hold)}><Pause /> Hold</Button> : null}
-            {can.edit ? <Button variant="outline" onClick={() => setEditOpen(true)}><Pencil /> Edit</Button> : null}
+            {can.edit ? <Button variant="outline" onClick={() => openForm(`/tickets/${t.id}/edit`)}><Pencil /> Edit</Button> : null}
             {can.escalate ? <Button variant="outline" onClick={() => setDialog(MESSAGES.escalate)}><Siren /> Escalate</Button> : null}
             {can.setPriority ? <Button variant="outline" onClick={() => setPriorityOpen(true)}><Flag /> Priority</Button> : null}
             {can.setDates ? <Button variant="outline" onClick={() => setDatesOpen(true)}><CalendarClock /> Dates</Button> : null}
@@ -486,7 +486,6 @@ export function TicketDetail({ id }: { id: string }) {
       ) : null}
       <PriorityDialog key={`p-${t.updatedAt}`} ticket={t} open={priorityOpen} onOpenChange={setPriorityOpen} onSave={(body) => run("set_priority", { action: "set_priority", ...body }, "Priority updated")} />
       <DatesDialog key={t.updatedAt} ticket={t} open={datesOpen} onOpenChange={setDatesOpen} onSave={(body) => run("set_dates", { action: "set_dates", ...body }, "Dates updated")} />
-      {can.edit ? <TicketFormDialog open={editOpen} onOpenChange={setEditOpen} ticket={t} onSaved={() => mutate()} /> : null}
     </div>
   );
 }

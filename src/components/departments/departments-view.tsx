@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import Link from "next/link";
 import { hasPermission } from "@/lib/permissions";
 import { useState } from "react";
@@ -24,7 +25,6 @@ import { useCan, useCurrentUser } from "@/components/providers/user-provider";
 import { useDebounce } from "@/hooks/use-debounce";
 import { fetcher, qs } from "@/lib/http";
 import type { DepartmentDTO, Paginated } from "@/types/dto";
-import { DepartmentFormDialog } from "./department-form-dialog";
 import { DeleteDepartmentDialog } from "./delete-department-dialog";
 
 const PAGE_SIZE = 12;
@@ -50,8 +50,8 @@ export function DepartmentsView() {
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
   const search = useDebounce(q, 300);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [editing, setEditing] = useState<DepartmentDTO | null>(null);
+  const openForm = useOpenForm();
+  
   const [deleting, setDeleting] = useState<DepartmentDTO | null>(null);
 
   const { data, error, isLoading, mutate } = useSWR<Paginated<DepartmentDTO>>(
@@ -68,7 +68,7 @@ export function DepartmentsView() {
         description={hasPermission(me, "department:read-all") ? "All departments, their leadership and workload." : "Departments you belong to or manage."}
         actions={
           canCreate ? (
-            <Button onClick={() => setCreateOpen(true)}>
+            <Button onClick={() => openForm("/departments/new")}>
               <Plus /> New department
             </Button>
           ) : null
@@ -106,7 +106,7 @@ export function DepartmentsView() {
             description={!filtersActive && canCreate ? "Create departments to organise employees and work." : undefined}
             action={
               !filtersActive && canCreate ? (
-                <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <Button size="sm" onClick={() => openForm("/departments/new")}>
                   <Plus /> New department
                 </Button>
               ) : null
@@ -142,7 +142,7 @@ export function DepartmentsView() {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           {canEdit ? (
-                            <DropdownMenuItem onSelect={() => setEditing(d)}>
+                            <DropdownMenuItem onSelect={() => openForm(`/departments/${d.id}/edit`)}>
                               <Pencil /> Edit
                             </DropdownMenuItem>
                           ) : null}
@@ -196,8 +196,6 @@ export function DepartmentsView() {
         </>
       )}
 
-      <DepartmentFormDialog open={createOpen} onOpenChange={setCreateOpen} onSaved={() => mutate()} />
-      <DepartmentFormDialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)} department={editing ?? undefined} onSaved={() => mutate()} />
       <DeleteDepartmentDialog department={deleting} onOpenChange={(o) => !o && setDeleting(null)} onDeleted={() => mutate()} />
     </div>
   );

@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Check, ChevronsUpDown, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormSurface, FormSurfaceContent, FormSurfaceDescription, FormSurfaceFooter, FormSurfaceHeader, FormSurfaceTitle, useFormDraft } from "@/components/shared/form-surface";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -155,6 +155,8 @@ export function TaskFormDialog({
       setChecklistText("");
     }
   }, [open, task, projectId, departmentId, parent?.id, reset]);
+  // On a form page, keep what is typed so the person can leave and come back.
+  useFormDraft(form, { value: checklistText || null, restore: (v) => setChecklistText(typeof v === "string" ? v : "") });
 
   const [project, department, owner, requestProjectApproval, approvalRequired, stage] = useWatch({
     control, name: ["project", "department", "owner", "requestProjectApproval", "approvalRequired", "stage"],
@@ -250,14 +252,14 @@ export function TaskFormDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{isEdit ? `Edit ${task.taskNumber}` : parent ? `Add subtask to ${parent.taskNumber}` : "Create task"}</DialogTitle>
-          <DialogDescription>
+    <FormSurface open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
+      <FormSurfaceContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
+        <FormSurfaceHeader>
+          <FormSurfaceTitle>{isEdit ? `Edit ${task.taskNumber}` : parent ? `Add subtask to ${parent.taskNumber}` : "Create task"}</FormSurfaceTitle>
+          <FormSurfaceDescription>
             {isEdit ? "Update task details. You can also assign or change the owner here." : "Describe the work and choose yourself or an employee from your department. You can ask the Project Manager to approve and assign it."}
-          </DialogDescription>
-        </DialogHeader>
+          </FormSurfaceDescription>
+        </FormSurfaceHeader>
 
         <form id="task-form" onSubmit={handleSubmit(onSubmit)} noValidate className="grid gap-4 sm:grid-cols-2">
           <>
@@ -472,14 +474,14 @@ export function TaskFormDialog({
           </div>
         </form>
 
-        <DialogFooter>
+        <FormSurfaceFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={formState.isSubmitting}>Cancel</Button>
           <Button type="submit" form="task-form" disabled={formState.isSubmitting}>
             {formState.isSubmitting ? <Spinner /> : null}
             {isEdit ? "Save changes" : sendsWorkRequest ? "Send to Project Manager" : "Create task"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </FormSurfaceFooter>
+      </FormSurfaceContent>
+    </FormSurface>
   );
 }

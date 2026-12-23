@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import { day } from "@/lib/dates";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -52,7 +53,6 @@ import { fetcher, qs } from "@/lib/http";
 import { TASK_PRIORITIES, TASK_STATUSES, humanize, type TaskStatus } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { Paginated, TaskListItemDTO } from "@/types/dto";
-import { TaskFormDialog } from "./task-form-dialog";
 import { changeStatus, TaskStatusMenu } from "./task-status";
 import { TaskTimerChip } from "./task-timer";
 
@@ -321,7 +321,7 @@ export function TasksView({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [month, setMonth] = useState(() => new Date());
-  const [createOpen, setCreateOpen] = useState(false);
+  const openForm = useOpenForm();
   const search = useDebounce(q, 300);
 
   const statusParam = status === "open" ? TASK_STATUSES.filter((s) => s !== "COMPLETED" && s !== "CANCELLED").join(",") : status;
@@ -364,7 +364,7 @@ export function TasksView({
         <PageHeader
           title={scope === "mine" ? "My Tasks" : "All Tasks"}
           description={scope === "mine" ? "Tasks you own or collaborate on." : "Tasks across the projects and departments you manage."}
-          actions={canCreate ? <Button onClick={() => setCreateOpen(true)}><Plus /> New task</Button> : null}
+          actions={canCreate ? <Button onClick={() => openForm("/tasks/new", { project: projectId })}><Plus /> New task</Button> : null}
         />
       ) : null}
 
@@ -383,7 +383,7 @@ export function TasksView({
                   <TabsTrigger value="calendar" aria-label="Calendar view"><CalendarDays /> <span className="hidden sm:inline">Calendar</span></TabsTrigger>
                 </TabsList>
               </Tabs>
-              {embedded && canCreate ? <Button size="sm" onClick={() => setCreateOpen(true)}><Plus /> New task</Button> : null}
+              {embedded && canCreate ? <Button size="sm" onClick={() => openForm("/tasks/new", { project: projectId })}><Plus /> New task</Button> : null}
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
@@ -459,7 +459,7 @@ export function TasksView({
             icon={ListChecks}
             title={filtersActive ? "No tasks match your filters" : scope === "mine" ? "No tasks assigned to you" : "No tasks yet"}
             description={filtersActive ? "Try adjusting the filters." : scope === "mine" ? "When someone assigns you a task, it shows up here and you'll get a notification." : undefined}
-            action={filtersActive ? <Button variant="outline" size="sm" onClick={reset}>Clear filters</Button> : canCreate ? <Button size="sm" onClick={() => setCreateOpen(true)}><Plus /> New task</Button> : null}
+            action={filtersActive ? <Button variant="outline" size="sm" onClick={reset}>Clear filters</Button> : canCreate ? <Button size="sm" onClick={() => openForm("/tasks/new", { project: projectId })}><Plus /> New task</Button> : null}
           />
         ) : view === "list" ? (
           <>
@@ -475,7 +475,6 @@ export function TasksView({
         )}
       </div>
 
-      <TaskFormDialog open={createOpen} onOpenChange={setCreateOpen} projectId={projectId} onSaved={() => mutate()} />
     </div>
   );
 }

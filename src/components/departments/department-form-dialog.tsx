@@ -6,7 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormSurface, FormSurfaceContent, FormSurfaceDescription, FormSurfaceFooter, FormSurfaceHeader, FormSurfaceTitle, useFormDraft } from "@/components/shared/form-surface";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -54,13 +54,16 @@ export function DepartmentFormDialog({
 }) {
   const isEdit = !!department;
   const me = useCurrentUser();
-  const { register, handleSubmit, control, formState, reset, setError } = useForm<CreateDepartmentInput>({
+  const form = useForm<CreateDepartmentInput>({
     resolver: zodResolver(createDepartmentSchema) as never,
     defaultValues: defaults(department),
   });
+  const { register, handleSubmit, control, formState, reset, setError } = form;
   useEffect(() => {
     if (open) reset(defaults(department));
   }, [open, department, reset]);
+  // On a form page, keep what is typed so the person can leave and come back.
+  useFormDraft(form);
 
   const { data: heads, isLoading: headsLoading } = useEmployeeOptions({ role: "DEPARTMENT_HEAD", status: "ACTIVE" }, open);
   const { data: pms, isLoading: pmsLoading } = useEmployeeOptions({ role: "PROJECT_MANAGER", status: "ACTIVE" }, open && me.role === "SUPER_ADMIN");
@@ -84,12 +87,12 @@ export function DepartmentFormDialog({
 
   const e = formState.errors;
   return (
-    <Dialog open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{isEdit ? `Edit ${department.name}` : "Create department"}</DialogTitle>
-          <DialogDescription>Departments group employees and own the work their teams deliver.</DialogDescription>
-        </DialogHeader>
+    <FormSurface open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
+      <FormSurfaceContent className="max-h-[92dvh] overflow-y-auto sm:max-w-xl">
+        <FormSurfaceHeader>
+          <FormSurfaceTitle>{isEdit ? `Edit ${department.name}` : "Create department"}</FormSurfaceTitle>
+          <FormSurfaceDescription>Departments group employees and own the work their teams deliver.</FormSurfaceDescription>
+        </FormSurfaceHeader>
         <form id="department-form" onSubmit={handleSubmit(onSubmit)} noValidate className="grid gap-4 sm:grid-cols-[1fr_140px]">
           <FormRow label="Name" htmlFor="d-name" required error={e.name?.message}>
             <Input id="d-name" placeholder="e.g. Development" aria-invalid={!!e.name} {...register("name")} />
@@ -189,14 +192,14 @@ export function DepartmentFormDialog({
             </FormRow>
           ) : null}
         </form>
-        <DialogFooter>
+        <FormSurfaceFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={formState.isSubmitting}>Cancel</Button>
           <Button type="submit" form="department-form" disabled={formState.isSubmitting}>
             {formState.isSubmitting ? <Spinner /> : null}
             {isEdit ? "Save changes" : "Create department"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </FormSurfaceFooter>
+      </FormSurfaceContent>
+    </FormSurface>
   );
 }

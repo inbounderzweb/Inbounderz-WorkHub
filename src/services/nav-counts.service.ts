@@ -4,7 +4,7 @@ import type { CurrentUser } from "@/lib/auth/current-user";
 import { hasPermission } from "@/lib/permissions";
 import { AccessRequest, Client, Department, DuplicateReview, Notification, PMAssignment, Project, ProjectDepartment, Task, Ticket, User } from "@/models";
 import { hasModule } from "@/lib/modules";
-import { accessContext, projectVisibilityFilter, taskVisibilityFilter } from "./access";
+import { accessContext, projectVisibilityFilter, taskReviewFilter, taskVisibilityFilter } from "./access";
 import { clientVisibilityFilter } from "./client-access";
 import { countUnseen, latest, newRecordsSince } from "./seen.service";
 import { employeeVisibilityFilter, oid, visibleDepartmentIds, type Filter } from "./scope";
@@ -86,13 +86,14 @@ export async function navCounts(user: CurrentUser): Promise<NavCounts> {
   const canTickets = hasPermission(user, "ticket:create");
   const triage: Filter | null = manager ? await ticketTriageFilter(user) : null;
   const canTasks = hasPermission(user, "task:read");
-  const taskScope = canTasks ? taskVisibilityFilter(await accessContext(user)) : null;
+  const ctx = canTasks ? await accessContext(user) : null;
+  const taskScope = ctx ? taskVisibilityFilter(ctx) : null;
   const t = (filter: Filter) => Ticket.find(filter).select("updatedAt").limit(LIMIT).lean() as Promise<Row[]>;
   const k = (filter: Filter) => Task.find(filter).select("updatedAt").limit(LIMIT).lean() as Promise<Row[]>;
 
   const projectChanges = new Map<string, Date>();
   const handoverChanges = new Map<string, Date>();
-  const [ticketRows, reviewRows, duplicates, pending, rejected, , myTaskRows, verifyRows, unread] = await Promise.all([
+  const [ticketRows, reviewRows, duplicates, pending, rejected, , myTaskRows, verifyRows, unread, taskReviewRows] = await Promise.all([
     Promise.all([
       canTickets ? t({ assignee: me, status: "ASSIGNED" }) : [],
       canTickets ? t({ assignee: me, status: "IN_PROGRESS", reviewStatus: "CHANGES_REQUESTED" }) : [],
@@ -109,6 +110,8 @@ export async function navCounts(user: CurrentUser): Promise<NavCounts> {
     canTasks ? k({ owner: me, status: { $in: ["TODO", "CHANGES_REQUESTED"] } }) : [],
     taskScope && hasPermission(user, "task:review") ? k({ $and: [taskScope, { status: "IN_REVIEW", owner: { $ne: me } }] }) : [],
     Notification.countDocuments({ recipient: me, readAt: null }),
+    // Tasks waiting for this user's review decision also count on the Review queue.
+    ctx && canTickets ? k({ $and: [taskReviewFilter(ctx), { status: "IN_REVIEW" }] }) : [],
   ]);
   for (const a of pending) latest(handoverChanges, a.project, a.updatedAt);
   for (const a of [...pending, ...rejected]) latest(projectChanges, a.project, a.updatedAt);
@@ -124,9 +127,10 @@ export async function navCounts(user: CurrentUser): Promise<NavCounts> {
   ]);
 
   // A ticket counted by several rules is one item. Opening an item removes it until it changes again.
-  const [tickets, reviews, myTasks, verify, projects, handovers] = await Promise.all([
+  const [tickets, reviews, taskReviews, myTasks, verify, projects, handovers] = await Promise.all([
     countUnseen(user.id, "ticket", changes(ticketRows.flat())),
     countUnseen(user.id, "ticket", changes(reviewRows)),
+    countUnseen(user.id, "task", changes(taskReviewRows)),
     countUnseen(user.id, "task", changes(myTaskRows)),
     countUnseen(user.id, "task", changes(verifyRows)),
     countUnseen(user.id, "project", projectChanges),
@@ -135,7 +139,7 @@ export async function navCounts(user: CurrentUser): Promise<NavCounts> {
 
   const raw: NavCounts = {
     "/tickets": tickets,
-    "/tickets/reviews": reviews,
+    "/tickets/reviews": reviews + taskReviews,
     "/clients": duplicates + handovers + newClients,
     "/employees": newEmployees,
     "/departments": newDepartments,

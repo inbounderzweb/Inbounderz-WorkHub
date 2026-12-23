@@ -7,7 +7,7 @@ import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormSurface, FormSurfaceContent, FormSurfaceDescription, FormSurfaceFooter, FormSurfaceHeader, FormSurfaceTitle, useFormDraft } from "@/components/shared/form-surface";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
@@ -90,6 +90,8 @@ export function TicketFormDialog({
       setAddToCalendar(false);
     }
   }, [open, ticket, initialTask, initialProject, initialValues, reset]);
+  // On a form page, keep what is typed so the person can leave and come back.
+  useFormDraft(form);
 
   const { data: allDepartments, isLoading: deptsLoading } = useTaskDepartmentOptions(open);
   const departments = (allDepartments ?? []).filter((d) => d.status === "ACTIVE");
@@ -162,14 +164,14 @@ export function TicketFormDialog({
   const isDraft = !isEdit || ticket?.status === "DRAFT";
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{isEdit ? `Edit ${ticket.ticketNumber}` : "Raise a ticket"}</DialogTitle>
-          <DialogDescription>
+    <FormSurface open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
+      <FormSurfaceContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
+        <FormSurfaceHeader>
+          <FormSurfaceTitle>{isEdit ? `Edit ${ticket.ticketNumber}` : "Raise a ticket"}</FormSurfaceTitle>
+          <FormSurfaceDescription>
             Ask your own department or another department for help. Choose a Project Manager to review the ticket and decide who works on it.
-          </DialogDescription>
-        </DialogHeader>
+          </FormSurfaceDescription>
+        </FormSurfaceHeader>
         <form id="ticket-form" onSubmit={handleSubmit((v) => save(v, false))} noValidate className="grid gap-4 sm:grid-cols-2">
           <FormRow label="Title" htmlFor="tk-title" required error={e.title?.message} className="sm:col-span-2">
             <Input id="tk-title" placeholder="e.g. Banner design for the Eid campaign" aria-invalid={!!e.title} {...register("title")} />
@@ -358,7 +360,7 @@ export function TicketFormDialog({
             </div>
           </FormRow>
         </form>
-        <DialogFooter>
+        <FormSurfaceFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={formState.isSubmitting}>Cancel</Button>
           {isDraft ? (
             <Button variant="outline" type="button" disabled={formState.isSubmitting} onClick={handleSubmit((v) => save(v, true))}>
@@ -369,8 +371,8 @@ export function TicketFormDialog({
             {formState.isSubmitting ? <Spinner /> : null}
             {isEdit && !isDraft ? "Save changes" : "Submit for approval"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </FormSurfaceFooter>
+      </FormSurfaceContent>
+    </FormSurface>
   );
 }

@@ -683,6 +683,24 @@ export type ReviewQueueRowDTO = {
   canReview: boolean;
 };
 
+/** A task in the Review queue: submitted for review, sent back, or approved. */
+export type TaskReviewRowDTO = {
+  id: string;
+  taskNumber: string;
+  title: string;
+  project: { id: string; name: string } | null;
+  department: DepartmentRef | null;
+  owner: UserRef | null;
+  status: TaskStatus;
+  reviewStatus: ReviewStatus;
+  /** Who the task's approval rule routes the review to, e.g. "Project Manager". */
+  reviewerLabel: string;
+  approvedBy: UserRef | null;
+  submittedAt: string | null;
+  isOverdue: boolean;
+  canReview: boolean;
+};
+
 export type ReviewerOptionDTO = {
   id: string;
   name: string;

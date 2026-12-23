@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -26,7 +27,6 @@ import { TASK_PRIORITIES, TICKET_CLOSED_STATUSES, TICKET_STATUSES, humanize } fr
 import { cn } from "@/lib/utils";
 import type { Paginated, TicketDTO, TeamWorkloadDTO, TicketSummaryDTO } from "@/types/dto";
 import { TeamWorkload } from "./team-workload";
-import { TicketFormDialog } from "./ticket-form-dialog";
 
 const ALL = "__all";
 type View = "open" | "closed";
@@ -110,9 +110,9 @@ export function TicketsView({ initialScope, embedded = false, assignedOnly = fal
   const [moving, setMoving] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [createOpen, setCreateOpen] = useState(false);
+  const openForm = useOpenForm();
 
-  const { data: summary, mutate: mutateSummary } = useSWR<TicketSummaryDTO>("/api/tickets/summary", fetcher, { refreshInterval: 30_000 });
+  const { data: summary } = useSWR<TicketSummaryDTO>("/api/tickets/summary", fetcher, { refreshInterval: 30_000 });
   const scope: Scope = picked ?? incomingScope(summary) ?? "raised";
   const waitingForSummary = !picked && !summary;
   const { data: departments } = useDepartmentOptions();
@@ -148,7 +148,6 @@ export function TicketsView({ initialScope, embedded = false, assignedOnly = fal
   const changeScope = (sc: Scope) => { setScope(sc); reset(); setSort(ordered(sc) && view === "open" ? "manager" : sort === "manager" ? "-createdAt" : sort); };
   const setView = (v: View) => { setViewState(v); setStatus(""); setSort(v === "closed" ? "-updatedAt" : ordered(scope) ? "manager" : "-createdAt"); setPage(1); };
   const statusOptions = TICKET_STATUSES.filter((s) => (TICKET_CLOSED_STATUSES as readonly string[]).includes(s) === closedView && (s !== "DRAFT" || scope === "raised"));
-  const refresh = () => { void mutate(); void mutateSummary(); };
   const set = (fn: (v: string) => void) => (v: string) => { fn(v === ALL ? "" : v); setPage(1); };
   const items = data?.items ?? [];
   const manual = sort === "manager" && ordered(scope) && !closedView;
@@ -177,7 +176,7 @@ export function TicketsView({ initialScope, embedded = false, assignedOnly = fal
       {!embedded ? <PageHeader
         title="Tickets"
         description="Requests within and across departments. The selected Project Manager reviews the request and assigns the work."
-        actions={<Button onClick={() => setCreateOpen(true)}><Plus /> Raise ticket</Button>}
+        actions={<Button onClick={() => openForm("/tickets/new")}><Plus /> Raise ticket</Button>}
       /> : null}
 
       {summary && cards.length ? (
@@ -274,7 +273,7 @@ export function TicketsView({ initialScope, embedded = false, assignedOnly = fal
               : scope === "assigned" ? "A ticket reaches you only after the Project Manager approves and assigns it."
               : "Need help from your own department or another department? Raise a ticket and their Project Manager will take it from there."
             }
-            action={filtersActive ? <Button variant="outline" size="sm" onClick={reset}>Clear filters</Button> : scope === "raised" ? <Button size="sm" onClick={() => setCreateOpen(true)}><Plus /> Raise ticket</Button> : null}
+            action={filtersActive ? <Button variant="outline" size="sm" onClick={reset}>Clear filters</Button> : scope === "raised" ? <Button size="sm" onClick={() => openForm("/tickets/new")}><Plus /> Raise ticket</Button> : null}
           />
         ) : (
           <>
@@ -386,7 +385,6 @@ export function TicketsView({ initialScope, embedded = false, assignedOnly = fal
         )}
       </div>
 
-      {!assignedOnly ? <TicketFormDialog open={createOpen} onOpenChange={setCreateOpen} onSaved={(t) => { refresh(); router.push(`/tickets/${t.id}`); }} /> : null}
     </div>
   );
 }

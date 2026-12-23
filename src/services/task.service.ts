@@ -11,6 +11,7 @@ import {
   APPROVAL_MODE_LABELS,
   CLOSED_TASK_STATUSES,
   DEPENDENCY_GATED_STATUSES,
+  REVIEW_OVERDUE_HOURS,
   TASK_PRIORITIES,
   humanize,
   type ApprovalMode,
@@ -30,7 +31,9 @@ import { Department, Milestone, nextSequence, Project, ProjectDepartment, Projec
 import type { TASK_ACTIVITY_ACTIONS } from "@/models/TaskActivity";
 
 type ActivityAction = (typeof TASK_ACTIVITY_ACTIONS)[number];
-import type { Paginated, TaskDetailDTO, TaskListItemDTO, TaskRefDTO } from "@/types/dto";
+import type { Paginated, TaskDetailDTO, TaskListItemDTO, TaskRefDTO, TaskReviewRowDTO } from "@/types/dto";
+import type { reviewQueueQuerySchema } from "@/lib/validations/ticket";
+type ReviewQueueQuery = z.output<typeof reviewQueueQuerySchema>;
 import {
   accessContext,
   canManageTask,
@@ -41,6 +44,7 @@ import {
   isCollaborator,
   isOwner,
   taskCreationDepartments,
+  taskReviewFilter,
   taskVisibilityFilter,
   type AccessContext,
 } from "./access";
@@ -372,6 +376,68 @@ export async function sweepTaskDeadlines(): Promise<void> {
   } catch (err) {
     console.error("[tasks] deadline sweep failed", err);
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Review queue                                                        */
+/* ------------------------------------------------------------------ */
+
+const IN_REVIEW: Filter = { status: "IN_REVIEW" };
+const SENT_BACK: Filter = { status: "CHANGES_REQUESTED" };
+const APPROVED: Filter = { status: "COMPLETED", approvedBy: { $ne: null } };
+
+/**
+ * Tasks submitted for review that the caller may decide: the Project Manager sees every task of their
+ * projects, department heads and team leaders the tasks of their departments (unless the task needs the
+ * Project Manager). Same rule as `canReviewTask`; nobody sees their own task here.
+ */
+export async function listTaskReviews(user: CurrentUser, query: ReviewQueueQuery): Promise<Paginated<TaskReviewRowDTO>> {
+  const ctx = await accessContext(user);
+  const and: Filter[] = [taskReviewFilter(ctx)];
+  const overdueBefore = new Date(Date.now() - REVIEW_OVERDUE_HOURS * 3_600_000);
+  if (query.filter === "pending") and.push(IN_REVIEW);
+  else if (query.filter === "changes") and.push(SENT_BACK);
+  else if (query.filter === "approved") and.push(APPROVED);
+  else if (query.filter === "overdue") and.push({ ...IN_REVIEW, submittedAt: { $lt: overdueBefore } });
+  else and.push({ $or: [IN_REVIEW, SENT_BACK, APPROVED] });
+  if (query.q) {
+    const rx = new RegExp(escapeRegex(query.q), "i");
+    and.push({ $or: [{ title: rx }, { taskNumber: rx }] });
+  }
+  const filter = { $and: and };
+  // Oldest waiting reviews first, so nothing sits unnoticed.
+  const pendingFirst = query.filter === "pending" || query.filter === "overdue";
+  const [total, rows] = await Promise.all([
+    Task.countDocuments(filter),
+    Task.find(filter)
+      .sort(pendingFirst ? { submittedAt: 1, _id: 1 } : { updatedAt: -1, _id: -1 })
+      .skip((query.page - 1) * query.pageSize)
+      .limit(query.pageSize)
+      .populate("project", "name")
+      .populate("department", DEPT_REF_FIELDS)
+      .populate("owner", USER_REF_FIELDS)
+      .populate("approvedBy", USER_REF_FIELDS)
+      .lean() as Promise<any[]>,
+  ]);
+  const items = rows.map((t): TaskReviewRowDTO => {
+    const inReview = t.status === "IN_REVIEW";
+    return {
+      id: t._id.toString(),
+      taskNumber: t.taskNumber,
+      title: t.title,
+      project: t.project ? { id: t.project._id.toString(), name: t.project.name } : null,
+      department: toDepartmentRef(t.department),
+      owner: toUserRef(t.owner),
+      status: t.status as TaskStatus,
+      reviewStatus: inReview ? "PENDING" : t.status === "CHANGES_REQUESTED" ? "CHANGES_REQUESTED" : "APPROVED",
+      reviewerLabel: APPROVAL_MODE_LABELS[(t.approvalMode ?? "DEPARTMENT") as ApprovalMode],
+      approvedBy: toUserRef(t.approvedBy),
+      submittedAt: iso(t.submittedAt),
+      isOverdue: inReview && !!t.submittedAt && t.submittedAt < overdueBefore,
+      canReview: inReview && t.approvalRequired !== false && !workApprovalPending(t) && canReviewTask(ctx, t),
+    };
+  });
+  return paginate(items, total, query.page, query.pageSize);
 }
 
 export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Paginated<TaskListItemDTO>> {

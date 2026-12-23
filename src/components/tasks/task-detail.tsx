@@ -5,7 +5,7 @@ import { formatDay } from "@/lib/dates";
 import Link from "next/link";
 import { useState } from "react";
 import { useCan } from "@/components/providers/user-provider";
-import { TicketFormDialog } from "@/components/tickets/ticket-form-dialog";
+import { useOpenForm } from "@/components/shared/form-route";
 import { useWorkTickets, WorkTicketList } from "@/components/tickets/work-tickets";
 import useSWR from "swr";
 import { format, formatDistanceToNow } from "date-fns";
@@ -47,7 +47,6 @@ import { api, ApiClientError, fetcher } from "@/lib/http";
 import { APPROVAL_MODE_LABELS, humanize, type TaskStatus } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { TaskDetailDTO } from "@/types/dto";
-import { TaskFormDialog } from "./task-form-dialog";
 import { BlockerDialog, ReassignDialog, ReviewDialog, StatusDialog, WorkApprovalDialog } from "./task-dialogs";
 import { transitionLabel } from "./task-status";
 import { TaskTimerPanel } from "./task-timer";
@@ -77,15 +76,13 @@ const dateFmt = (d: string | null) => (d ? format(new Date(d), "d MMM yyyy") : "
 export function TaskDetail({ id }: { id: string }) {
   const { data: t, error, isLoading, mutate } = useSWR<TaskDetailDTO>(`/api/tasks/${id}`, fetcher);
   const [statusTarget, setStatusTarget] = useState<TaskStatus | null>(null);
-  const [ticketOpen, setTicketOpen] = useState(false);
+  const openForm = useOpenForm();
   const canRaiseTicket = useCan("ticket:create");
-  const { data: tickets, mutate: mutateTickets } = useWorkTickets({ task: id }, canRaiseTicket);
+  const { data: tickets } = useWorkTickets({ task: id }, canRaiseTicket);
   const [review, setReview] = useState<"APPROVE" | "REQUEST_CHANGES" | null>(null);
   const [workAction, setWorkAction] = useState<"REQUEST" | "REQUEST_CHANGES" | null>(null);
   const [blockerOpen, setBlockerOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
   const [reassignOpen, setReassignOpen] = useState(false);
-  const [subtaskOpen, setSubtaskOpen] = useState(false);
   const [newItem, setNewItem] = useState("");
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -149,7 +146,7 @@ export function TaskDetail({ id }: { id: string }) {
             </div>
           </div>
           <div className="flex flex-wrap gap-2 lg:justify-end">
-            {canRaiseTicket && !["COMPLETED", "CANCELLED"].includes(t.status) ? <Button variant="outline" onClick={() => setTicketOpen(true)}><Ticket /> Raise ticket</Button> : null}
+            {canRaiseTicket && !["COMPLETED", "CANCELLED"].includes(t.status) ? <Button variant="outline" onClick={() => openForm("/tickets/new", { task: t.id })}><Ticket /> Raise ticket</Button> : null}
             {t.can.requestWorkApproval ? <Button onClick={() => setWorkAction("REQUEST")}><ShieldCheck /> Request Project Manager approval</Button> : null}
             {t.can.reviewWorkRequest ? <>
               <Button disabled={busy === "work-approve"} onClick={() => t.owner ? act("work-approve", () => api(`/api/tasks/${t.id}/work-approval`, { method: "POST", body: { action: "APPROVE" } }), "Work approved and assigned") : setReassignOpen(true)}><CheckCircle2 /> {t.owner ? "Approve work request" : "Approve and assign"}</Button>
@@ -228,7 +225,7 @@ export function TaskDetail({ id }: { id: string }) {
 
       <div className="grid gap-6 xl:grid-cols-3">
         <div className="space-y-6 xl:col-span-2">
-          <Panel title="Description" action={t.can.edit ? <Button variant="ghost" size="xs" onClick={() => setEditOpen(true)}><Pencil /> Edit</Button> : null}>
+          <Panel title="Description" action={t.can.edit ? <Button variant="ghost" size="xs" onClick={() => openForm(`/tasks/${t.id}/edit`)}><Pencil /> Edit</Button> : null}>
             <p className="px-4 py-3 text-sm whitespace-pre-wrap">{t.description || <span className="text-muted-foreground">No description.</span>}</p>
           </Panel>
 
@@ -275,7 +272,7 @@ export function TaskDetail({ id }: { id: string }) {
           <Panel
             title="Subtasks"
             description={t.subtasks.length ? `${t.subtasks.length - t.openSubtasks} of ${t.subtasks.length} closed` : undefined}
-            action={t.can.addSubtask ? <Button variant="ghost" size="xs" onClick={() => setSubtaskOpen(true)}><Plus /> Add subtask</Button> : null}
+            action={t.can.addSubtask ? <Button variant="ghost" size="xs" onClick={() => openForm("/tasks/new", { parent: t.id })}><Plus /> Add subtask</Button> : null}
           >
             {t.subtasks.length ? (
               <ul className="divide-y">
@@ -422,9 +419,9 @@ export function TaskDetail({ id }: { id: string }) {
 
           {t.can.edit || t.can.reassign || t.can.reportBlocker ? (
             <Panel title="Actions" bodyClassName="flex flex-col gap-2 p-3">
-              {t.can.edit ? <Button variant="outline" className="justify-start" onClick={() => setEditOpen(true)}><Pencil /> Edit task</Button> : null}
+              {t.can.edit ? <Button variant="outline" className="justify-start" onClick={() => openForm(`/tasks/${t.id}/edit`)}><Pencil /> Edit task</Button> : null}
               {t.can.reassign && !["COMPLETED", "CANCELLED"].includes(t.status) ? <Button variant="outline" className="justify-start" onClick={() => setReassignOpen(true)}><UserRoundCog /> {t.owner ? "Reassign" : "Assign"}</Button> : null}
-              {t.can.addSubtask ? <Button variant="outline" className="justify-start" onClick={() => setSubtaskOpen(true)}><GitBranch /> Add subtask</Button> : null}
+              {t.can.addSubtask ? <Button variant="outline" className="justify-start" onClick={() => openForm("/tasks/new", { parent: t.id })}><GitBranch /> Add subtask</Button> : null}
               {t.can.reportBlocker && !t.blocker.isBlocked ? <Button variant="outline" className="justify-start border-red-200 text-red-700 hover:bg-red-50" onClick={() => setBlockerOpen(true)}><AlertOctagon /> Report blocker</Button> : null}
             </Panel>
           ) : null}
@@ -451,23 +448,11 @@ export function TaskDetail({ id }: { id: string }) {
         </div>
       </div>
 
-      <TicketFormDialog open={ticketOpen} onOpenChange={setTicketOpen} initialTask={{ id: t.id, label: `${t.taskNumber} · ${t.title}` }} onSaved={() => mutateTickets()} />
       <StatusDialog task={t} status={statusTarget} onOpenChange={(o) => !o && setStatusTarget(null)} onDone={() => mutate()} />
       <ReviewDialog taskId={t.id} decision={review} onOpenChange={(o) => !o && setReview(null)} onDone={() => mutate()} />
       <WorkApprovalDialog taskId={t.id} action={workAction} onOpenChange={(o) => !o && setWorkAction(null)} onDone={() => mutate()} />
       <BlockerDialog taskId={t.id} open={blockerOpen} onOpenChange={setBlockerOpen} onDone={() => mutate()} />
-      {t.can.edit ? <TaskFormDialog open={editOpen} onOpenChange={setEditOpen} task={t} onSaved={() => mutate()} /> : null}
       {t.can.reassign ? <ReassignDialog task={t} open={reassignOpen} onOpenChange={setReassignOpen} onDone={() => mutate()} /> : null}
-      {t.can.addSubtask && t.project ? (
-        <TaskFormDialog
-          open={subtaskOpen}
-          onOpenChange={setSubtaskOpen}
-          projectId={t.project.id}
-          departmentId={t.department?.id}
-          parent={{ id: t.id, taskNumber: t.taskNumber, title: t.title }}
-          onSaved={() => mutate()}
-        />
-      ) : null}
     </div>
   );
 }

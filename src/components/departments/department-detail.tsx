@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -34,7 +35,6 @@ import { useCan } from "@/components/providers/user-provider";
 import { fetcher } from "@/lib/http";
 import { humanize } from "@/lib/constants";
 import type { DepartmentDetailDTO, EmployeeDTO } from "@/types/dto";
-import { DepartmentFormDialog } from "./department-form-dialog";
 import { DeleteDepartmentDialog } from "./delete-department-dialog";
 import { AddMembersDialog, RemoveMemberDialog, TeamLeadersDialog } from "./member-dialogs";
 
@@ -42,7 +42,7 @@ export function DepartmentDetail({ id }: { id: string }) {
   const router = useRouter();
   const canReadEmployees = useCan("employee:read");
   const { data: d, error, isLoading, mutate } = useSWR<DepartmentDetailDTO>(`/api/departments/${id}`, fetcher);
-  const [editOpen, setEditOpen] = useState(false);
+  const openForm = useOpenForm();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [leadersOpen, setLeadersOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -97,7 +97,7 @@ export function DepartmentDetail({ id }: { id: string }) {
               </Button>
             ) : null}
             {d.can.edit ? (
-              <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
+              <Button variant="outline" size="sm" onClick={() => openForm(`/departments/${d.id}/edit`)}>
                 <Pencil /> Edit
               </Button>
             ) : null}
@@ -123,7 +123,7 @@ export function DepartmentDetail({ id }: { id: string }) {
           title="Leadership"
           action={
             d.can.assignLeaders ? (
-              <Button variant="ghost" size="xs" onClick={() => (d.can.edit ? setEditOpen(true) : setLeadersOpen(true))}>
+              <Button variant="ghost" size="xs" onClick={() => (d.can.edit ? openForm(`/departments/${d.id}/edit`) : setLeadersOpen(true))}>
                 <Pencil /> Manage
               </Button>
             ) : null
@@ -197,7 +197,7 @@ export function DepartmentDetail({ id }: { id: string }) {
         title={`Job roles (${d.jobRoles.length})`}
         action={
           d.can.edit ? (
-            <Button variant="ghost" size="xs" onClick={() => setEditOpen(true)}>
+            <Button variant="ghost" size="xs" onClick={() => openForm(`/departments/${d.id}/edit`)}>
               <Pencil /> Manage
             </Button>
           ) : null
@@ -282,7 +282,6 @@ export function DepartmentDetail({ id }: { id: string }) {
         </TabsContent>
       </Tabs>
 
-      {d.can.edit ? <DepartmentFormDialog open={editOpen} onOpenChange={setEditOpen} department={d} onSaved={refreshAll} /> : null}
       {d.can.assignLeaders ? <TeamLeadersDialog department={d} open={leadersOpen} onOpenChange={setLeadersOpen} onDone={refreshAll} /> : null}
       {d.can.manageMembers ? (
         <>

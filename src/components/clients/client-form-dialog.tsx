@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { AlertTriangle, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormSurface, FormSurfaceContent, FormSurfaceDescription, FormSurfaceFooter, FormSurfaceHeader, FormSurfaceTitle, useFormDraft } from "@/components/shared/form-surface";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
@@ -150,10 +150,14 @@ function ClientFormContents({
   const [editVersion] = useState(client?.updatedAt);
   const [requirementErrors, setRequirementErrors] = useState<Record<string, string>>({});
 
-  const { register, handleSubmit, control, formState, setError } = useForm<CreateClientInput>({
+  const form = useForm<CreateClientInput>({
     resolver: zodResolver(createClientSchema) as never,
     defaultValues: defaults(client),
   });
+  const { register, handleSubmit, control, formState, setError } = form;
+  // On a form page, keep what is typed so the person can leave and come back.
+  // The service requirements live outside the form, so they are kept with it.
+  useFormDraft(form, { value: editedDrafts, restore: (v) => setDrafts(Array.isArray(v) ? (v as RequirementDraft[]) : null) });
   const [watchedName, watchedEmail, watchedPhone, billingSame, defaultCurrency] = useWatch({ control, name: ["name", "email", "phone", "billingSameAsBusiness", "defaultCurrency"] });
   const [prompt, setPrompt] = useState<DuplicatePrompt | null>(null);
   const [reason, setReason] = useState("");
@@ -222,12 +226,12 @@ function ClientFormContents({
   const reasonOk = reason.trim().length >= (prompt?.minReasonLength ?? 10);
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{isEdit ? `Edit ${client.name}` : "New client"}</DialogTitle>
-          <DialogDescription>Company, main contact and commercial details. Projects are created separately under a client.</DialogDescription>
-        </DialogHeader>
+    <FormSurface open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
+      <FormSurfaceContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
+        <FormSurfaceHeader>
+          <FormSurfaceTitle>{isEdit ? `Edit ${client.name}` : "New client"}</FormSurfaceTitle>
+          <FormSurfaceDescription>Company, main contact and commercial details. Projects are created separately under a client.</FormSurfaceDescription>
+        </FormSurfaceHeader>
 
         <form id="client-form" onSubmit={handleSubmit((v) => submit(v), onInvalid)} noValidate className="grid gap-4 sm:grid-cols-2">
           <FormRow label="Company name" htmlFor="c-name" required error={e.name?.message} className="sm:col-span-2">
@@ -371,7 +375,7 @@ function ClientFormContents({
         ) : null}
 
         {/* Pinned: the form is taller than most windows, and Save must never scroll out of sight. */}
-        <DialogFooter className="sticky -bottom-4 z-10 bg-popover">
+        <FormSurfaceFooter className="sticky -bottom-4 z-10 bg-popover">
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={formState.isSubmitting}>Cancel</Button>
           {prompt?.code === "DUPLICATE_WARNING" ? (
             <Button type="button" disabled={!acknowledged || formState.isSubmitting} onClick={handleSubmit((v) => submit(v, { acknowledgeDuplicates: true }))}>
@@ -388,9 +392,9 @@ function ClientFormContents({
               {formState.isSubmitting ? <Spinner /> : null} {isEdit ? "Save changes" : "Create client"}
             </Button>
           )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </FormSurfaceFooter>
+      </FormSurfaceContent>
+    </FormSurface>
   );
 }
 

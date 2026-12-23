@@ -183,3 +183,19 @@ export function canReviewTask(ctx: AccessContext, task: TaskLike): boolean {
   // The project-level Department Head the Project Manager named counts too.
   return !!dept && (ctx.headed.has(dept) || ctx.led.has(dept) || leadsProjectDepartment(ctx, task.project, dept));
 }
+
+/** Mongo version of `canReviewTask`: the tasks whose review the user may decide (Super Admins see all). */
+export function taskReviewFilter(ctx: AccessContext): Filter {
+  if (ctx.isAdmin) return {};
+  const departmentRule: Filter[] = [];
+  const depts = toOids(new Set([...ctx.headed, ...ctx.led]));
+  if (depts.length) departmentRule.push({ department: { $in: depts } });
+  if (["DEPARTMENT_HEAD", "TEAM_LEADER"].includes(ctx.user.role)) {
+    for (const [project, department] of ctx.memberDepartments) departmentRule.push({ project: oid(project), department: oid(department) });
+  }
+  const or: Filter[] = [];
+  if (ctx.managed.size) or.push({ project: { $in: toOids(ctx.managed) } });
+  if (departmentRule.length) or.push({ approvalMode: { $ne: "PROJECT_MANAGER" }, $or: departmentRule });
+  if (!or.length) return { _id: { $in: [] } };
+  return { owner: { $ne: oid(ctx.user.id) }, $or: or };
+}

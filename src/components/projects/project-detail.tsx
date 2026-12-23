@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import { day } from "@/lib/dates";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -36,11 +37,9 @@ import { StatCard } from "@/components/shared/stat-card";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { AttachmentsPanel } from "@/components/shared/attachments-panel";
 import { TasksView } from "@/components/tasks/tasks-view";
-import { TaskFormDialog } from "@/components/tasks/task-form-dialog";
 import { api, ApiClientError, fetcher, qs } from "@/lib/http";
 import { APPROVAL_MODE_LABELS } from "@/lib/constants";
 import type { ActivityDTO, Paginated, ProjectDetailDTO } from "@/types/dto";
-import { ProjectFormDialog } from "./project-form-dialog";
 import { ProjectMilestones } from "./project-milestones";
 import { DepartmentProgressPanel } from "./department-progress";
 import { ProjectTeam } from "./project-team";
@@ -49,7 +48,6 @@ import { ProjectCalendar } from "./project-calendar";
 import { ProjectHandover } from "./project-handover";
 import { ProjectClosePanel } from "./project-close";
 import { useCan } from "@/components/providers/user-provider";
-import { TicketFormDialog } from "@/components/tickets/ticket-form-dialog";
 import { useWorkTickets, WorkTicketList } from "@/components/tickets/work-tickets";
 
 function ProjectActivity({ projectId }: { projectId: string }) {
@@ -77,11 +75,11 @@ export function ProjectDetail({ id }: { id: string }) {
   const { data: p, error, isLoading, mutate } = useSWR<ProjectDetailDTO>(`/api/projects/${id}`, fetcher);
   // Reminders link straight to the calendar with ?tab=calendar.
   const startTab = useSearchParams().get("tab") === "calendar" ? "calendar" : "overview";
-  const [editOpen, setEditOpen] = useState(false);
+  const openForm = useOpenForm();
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const [taskOpen, setTaskOpen] = useState(false);
+  
   const [tasksVersion, setTasksVersion] = useState(0);
-  const [ticketOpen, setTicketOpen] = useState(false);
+  
   const canRaiseTicket = useCan("ticket:create");
   const { data: tickets, mutate: mutateTickets } = useWorkTickets({ project: id }, canRaiseTicket);
 
@@ -135,9 +133,9 @@ export function ProjectDetail({ id }: { id: string }) {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {p.can.createTask ? <Button onClick={() => setTaskOpen(true)}><Plus /> New task</Button> : null}
-            {canRaiseTicket && projectOpen ? <Button variant="outline" onClick={() => setTicketOpen(true)}><Ticket /> Raise ticket</Button> : null}
-            {p.can.edit ? <Button variant="outline" onClick={() => setEditOpen(true)}><Pencil /> Edit</Button> : null}
+            {p.can.createTask ? <Button onClick={() => openForm("/tasks/new", { project: p.id })}><Plus /> New task</Button> : null}
+            {canRaiseTicket && projectOpen ? <Button variant="outline" onClick={() => openForm("/tickets/new", { project: p.id })}><Ticket /> Raise ticket</Button> : null}
+            {p.can.edit ? <Button variant="outline" onClick={() => openForm(`/projects/${p.id}/edit`)}><Pencil /> Edit</Button> : null}
             {p.can.archive ? (
               <Button variant="outline" onClick={() => setArchiveOpen(true)}>
                 {p.isArchived ? <><ArchiveRestore /> Unarchive</> : <><Archive /> Archive</>}
@@ -261,9 +259,6 @@ export function ProjectDetail({ id }: { id: string }) {
 
       {p.closure ? <ProjectClosePanel project={p} onClosed={() => { refresh(); mutateTickets(); }} /> : null}
 
-      {p.can.edit ? <ProjectFormDialog open={editOpen} onOpenChange={setEditOpen} project={p} onSaved={() => mutate()} /> : null}
-      {p.can.createTask ? <TaskFormDialog open={taskOpen} onOpenChange={setTaskOpen} projectId={p.id} onSaved={refresh} /> : null}
-      {canRaiseTicket && projectOpen ? <TicketFormDialog open={ticketOpen} onOpenChange={setTicketOpen} initialProject={p.id} onSaved={() => { refresh(); mutateTickets(); }} /> : null}
       <ConfirmDialog
         open={archiveOpen}
         onOpenChange={setArchiveOpen}

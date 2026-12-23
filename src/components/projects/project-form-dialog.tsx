@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Check, Search, Sparkles, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormSurface, FormSurfaceContent, FormSurfaceDescription, FormSurfaceFooter, FormSurfaceHeader, FormSurfaceTitle, useFormDraft } from "@/components/shared/form-surface";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
@@ -205,6 +205,8 @@ function ProjectFormContents({
     defaultValues: defaults(project, me.role === "PROJECT_MANAGER" ? me.id : ""),
   });
   const { register, handleSubmit, control, formState, setError, setValue, trigger, getValues } = form;
+  // On a form page, keep what is typed so the person can leave and come back.
+  useFormDraft(form);
   const e = formState.errors;
 
   const { data: departments } = useDepartmentOptions(open);
@@ -533,14 +535,14 @@ function ProjectFormContents({
   );
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{isEdit ? `Edit ${project.name}` : "Create project"}</DialogTitle>
-          <DialogDescription>
+    <FormSurface open={open} onOpenChange={(o) => !formState.isSubmitting && onOpenChange(o)}>
+      <FormSurfaceContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
+        <FormSurfaceHeader>
+          <FormSurfaceTitle>{isEdit ? `Edit ${project.name}` : "Create project"}</FormSurfaceTitle>
+          <FormSurfaceDescription>
             {isEdit ? "Update project details, departments and allocated employees." : "Set up the project, choose departments and allocate specific employees."}
-          </DialogDescription>
-        </DialogHeader>
+          </FormSurfaceDescription>
+        </FormSurfaceHeader>
         {!isEdit ? (
           <ol className="flex items-center gap-2 text-xs">
             {STEPS.map((label, i) => (
@@ -565,7 +567,7 @@ function ProjectFormContents({
             </div>
           ) : step === 0 ? details : step === 1 ? team : review}
         </form>
-        <DialogFooter>
+        <FormSurfaceFooter>
           {!isEdit && step > 0 ? (
             <Button key="back" type="button" variant="outline" onClick={() => setStep((s) => s - 1)} disabled={formState.isSubmitting} className="sm:mr-auto">
               <ArrowLeft /> Back
@@ -583,9 +585,9 @@ function ProjectFormContents({
               {isEdit ? "Save changes" : "Create project"}
             </Button>
           )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </FormSurfaceFooter>
+      </FormSurfaceContent>
+    </FormSurface>
   );
 }
 

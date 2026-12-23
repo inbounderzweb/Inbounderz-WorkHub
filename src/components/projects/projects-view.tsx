@@ -1,5 +1,6 @@
 "use client";
 
+import { useOpenForm } from "@/components/shared/form-route";
 import { day } from "@/lib/dates";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -26,7 +27,6 @@ import { fetcher, qs } from "@/lib/http";
 import { PROJECT_STATUSES, TASK_PRIORITIES, humanize, projectStatusLabel } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { Paginated, ProjectDTO } from "@/types/dto";
-import { ProjectFormDialog } from "./project-form-dialog";
 
 const ALL = "__all";
 // The list opens on everything still running; closed projects are one toggle away.
@@ -44,7 +44,7 @@ export function ProjectsView() {
   const [sort, setSort] = useState("-createdAt");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [createOpen, setCreateOpen] = useState(false);
+  const openForm = useOpenForm();
   const search = useDebounce(q, 300);
 
   const { data, error, isLoading, mutate } = useSWR<Paginated<ProjectDTO>>(
@@ -67,7 +67,7 @@ export function ProjectsView() {
       <PageHeader
         title="Projects"
         description="Client and internal projects, their teams and delivery progress."
-        actions={canCreate ? <Button onClick={() => setCreateOpen(true)}><Plus /> New project</Button> : null}
+        actions={canCreate ? <Button onClick={() => openForm("/projects/new")}><Plus /> New project</Button> : null}
       />
 
       <div className="overflow-hidden rounded-lg bg-card shadow-card">
@@ -133,7 +133,7 @@ export function ProjectsView() {
             icon={FolderKanban}
             title={filtersActive ? "No projects match your filters" : "No open projects"}
             description={filtersActive ? "Try adjusting the filters." : canCreate ? "Create a project, or turn on Closed projects to see finished ones." : "Projects you are part of appear here. Turn on Closed projects to see finished ones."}
-            action={filtersActive ? <Button variant="outline" size="sm" onClick={reset}>Clear filters</Button> : canCreate ? <Button size="sm" onClick={() => setCreateOpen(true)}><Plus /> New project</Button> : null}
+            action={filtersActive ? <Button variant="outline" size="sm" onClick={reset}>Clear filters</Button> : canCreate ? <Button size="sm" onClick={() => openForm("/projects/new")}><Plus /> New project</Button> : null}
           />
         ) : (
           <>
@@ -220,7 +220,6 @@ export function ProjectsView() {
         )}
       </div>
 
-      <ProjectFormDialog open={createOpen} onOpenChange={setCreateOpen} onSaved={(p) => { mutate(); router.push(`/projects/${p.id}`); }} />
     </div>
   );
 }
