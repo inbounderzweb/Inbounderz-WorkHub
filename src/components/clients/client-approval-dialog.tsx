@@ -11,7 +11,7 @@ import { api, fetcher } from "@/lib/http";
 import { handleFormError } from "@/lib/form";
 import type { ClientDepartmentsDTO, ClientDTO } from "@/types/dto";
 
-/** Approves a prospect client after checking that each of its departments has a responsible person. */
+/** Approves a prospect client afer checking that each of its departments has a responsible person. */
 export function ClientApprovalDialog({ client, open, onOpenChange, onAssign, onApproved }: { client: ClientDTO; open: boolean; onOpenChange: (o: boolean) => void; onAssign: () => void; onApproved: () => void }) {
   const { data, error, mutate } = useSWR<ClientDepartmentsDTO>(open ? `/api/clients/${client.id}/departments` : null, fetcher);
   const [busy, setBusy] = useState(false);
