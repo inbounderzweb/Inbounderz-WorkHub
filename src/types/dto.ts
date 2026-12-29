@@ -14,6 +14,7 @@ import type {
   TaskStatus,
   TicketStatus,
   UserStatus,
+  TicketRouting,
 } from "@/lib/constants";
 
 /** JSON shapes returned by the API. Dates are ISO strings. */
@@ -421,6 +422,7 @@ export type TaskDetailDTO = TaskListItemDTO & {
 
 export type TicketDTO = {
   projectManager: UserRef | null;
+  routing: TicketRouting | null;
   /** Project and task this ticket belongs to, when the requester linked one. */
   project: { id: string; code: string; name: string } | null;
   task: { id: string; taskNumber: string; title: string; autoCreated: boolean } | null;

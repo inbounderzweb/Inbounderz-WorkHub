@@ -158,6 +158,14 @@ export function humanize(value: string): string {
 /* Cross-department tickets                                            */
 /* ------------------------------------------------------------------ */
 
+/**
+ * How a raised ticket is routed. DIRECT ("Automatic department routing"): assigned straight to the selected
+ * employee, no approval. PROJECT_MANAGER: the selected PM approves and assigns. Null on older tickets
+ * (no PM = the target department's Project Managers approve).
+ */
+export const TICKET_ROUTINGS = ["DIRECT", "PROJECT_MANAGER"] as const;
+export type TicketRouting = (typeof TICKET_ROUTINGS)[number];
+
 export const TICKET_STATUSES = [
   "DRAFT",
   "PENDING_APPROVAL",

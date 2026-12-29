@@ -473,6 +473,7 @@ function toDTO(t: any): TicketDTO {
     additionalDepartments: (t.additionalDepartments ?? []).map(toDepartmentRef).filter(Boolean) as TicketDTO["additionalDepartments"],
     createdBy: toUserRef(t.createdBy),
     projectManager: toUserRef(t.projectManager),
+    routing: (t.routing ?? null) as TicketDTO["routing"],
     project: t.project?._id ? { id: t.project._id.toString(), code: t.project.code, name: t.project.name } : null,
     task: t.task?._id ? { id: t.task._id.toString(), taskNumber: t.task.taskNumber, title: t.task.title, autoCreated: !!t.taskAutoCreated } : null,
     assignedReviewer: toUserRef(t.assignedReviewer),
@@ -653,11 +654,21 @@ async function activeTargetDepartment(id: string) {
 export async function createTicket(user: CurrentUser, input: CreateInput): Promise<TicketDTO> {
   const target = await activeTargetDepartment(input.targetDepartment);
   const extra = await activeExtraDepartments(input.additionalDepartments, input.targetDepartment);
-  if (input.projectManager) await assertTicketManager(input.projectManager, user.id);
-  if (input.suggestedEmployee) await assertSuggestion(input.suggestedEmployee, input.targetDepartment);
+  // Callers that don't send a routing keep the older behaviour (a PM if one is given, else department routing).
+  const routing = input.routing ?? (input.projectManager ? "PROJECT_MANAGER" : null);
+  const projectManager = routing === "DIRECT" ? null : input.projectManager;
+  if (routing === "PROJECT_MANAGER" && !projectManager && !input.draft) {
+    throw unprocessable("Select a Project Manager", { projectManager: "Select a Project Manager" });
+  }
+  if (projectManager) await assertTicketManager(projectManager, user.id);
+  const departments = [input.targetDepartment, ...extra];
+  let direct: DirectAssignment | null = null;
+  if (routing === "DIRECT" && !input.draft) direct = await planDirectAssignment(user.id, departments, input.suggestedEmployee);
+  else if (routing === "DIRECT" && input.suggestedEmployee) await resolveAssignee(departments, input.suggestedEmployee, true);
+  else if (input.suggestedEmployee) await assertSuggestion(input.suggestedEmployee, input.targetDepartment);
 
   const work = await resolveWorkLink(user, input.project, input.task);
-  const status: TicketStatus = input.draft ? "DRAFT" : "PENDING_APPROVAL";
+  const status: TicketStatus = input.draft ? "DRAFT" : direct ? "ASSIGNED" : "PENDING_APPROVAL";
   const ticket = await Ticket.create({
     project: work.project ? oid(work.project) : null,
     task: work.task ? oid(work.task) : null,
@@ -671,16 +682,19 @@ export async function createTicket(user: CurrentUser, input: CreateInput): Promi
     targetDepartment: oid(input.targetDepartment),
     additionalDepartments: extra.map(oid),
     createdBy: oid(user.id),
-    projectManager: input.projectManager ? oid(input.projectManager) : null,
+    projectManager: projectManager ? oid(projectManager) : null,
+    routing,
     suggestedEmployee: input.suggestedEmployee ? oid(input.suggestedEmployee) : null,
     referenceLinks: input.referenceLinks,
     deliverables: toStored(mergeDeliverables([], input.deliverables.map((d) => ({ ...d, id: null }))).next),
     dueDate: toDueDate(input.dueDate),
+    ...(direct ? { ...direct.set, reviewHistory: [direct.push.reviewHistory] } : {}),
   });
   await log(ticket, user.id, "CREATED", { toStatus: status, message: input.draft ? "Saved as draft" : `Raised to ${target.name}` });
   if (!input.draft) {
     await ensureTicketTask(ticket, user);
-    await announceSubmission(ticket, user);
+    if (direct) await announceDirectAssignment(ticket, direct.assignee, user);
+    else await announceSubmission(ticket, user);
     await announceInvolvement(ticket, extra, user);
   }
   const fresh = await POPULATE(Ticket.findById(ticket._id)).lean();
@@ -693,6 +707,41 @@ async function assertSuggestion(userId: string, targetDepartment: string) {
   if (!u || u.status !== "ACTIVE" || s(u.department) !== targetDepartment) {
     throw unprocessable("The suggested employee must be an active member of the target department", { suggestedEmployee: "Pick someone from the target department" });
   }
+}
+
+type DirectAssignment = { assignee: { id: string; name: string }; set: Record<string, unknown>; push: { reviewHistory: ReturnType<typeof reviewerEntry> } };
+
+/**
+ * "Automatic department routing": the requester picks the employee and the ticket is assigned at once,
+ * with no Project Manager approval. The requester reviews the finished work. Capacity is not a blocker
+ * here (nobody is approving), so a fully occupied person can still be chosen.
+ */
+async function planDirectAssignment(requesterId: string, departments: string[], employeeId: string | null | undefined): Promise<DirectAssignment> {
+  if (!employeeId) throw unprocessable("Select the employee who will work on this ticket", { suggestedEmployee: "Select an employee" });
+  if (employeeId === requesterId) {
+    throw unprocessable("You can't assign your own ticket to yourself. Pick a colleague, or send it to a Project Manager.", { suggestedEmployee: "Pick someone else" });
+  }
+  const assignee = await resolveAssignee(departments, employeeId, true);
+  return {
+    assignee,
+    set: { status: "ASSIGNED", projectManager: null, assignee: oid(assignee.id), assignedBy: oid(requesterId), assignedAt: new Date(), assignedReviewer: oid(requesterId) },
+    push: { reviewHistory: reviewerEntry(null, requesterId, requesterId, "Raised with automatic department routing") },
+  };
+}
+
+async function announceDirectAssignment(ticket: any, assignee: { id: string; name: string }, actor: CurrentUser) {
+  await appendToQueue(ticket._id, assignee.id);
+  await log(ticket, actor.id, "ASSIGNED", { toStatus: "ASSIGNED", to: assignee.name, message: "Assigned directly (automatic department routing, no approval needed)" });
+  await notify({
+    recipients: [assignee.id],
+    actorId: actor.id,
+    type: "TICKET",
+    title: "New ticket assigned to you",
+    message: `${ticket.ticketNumber} · ${ticket.title}`,
+    link: link(ticket._id),
+    entityType: "Ticket",
+    entityId: ticket._id,
+  });
 }
 
 /** Any active Project Manager may receive a direct review request. */
@@ -747,6 +796,18 @@ export async function updateTicket(user: CurrentUser, id: string, input: UpdateI
     set.project = work.project ? oid(work.project) : null;
     set.task = work.task ? oid(work.task) : null;
   }
+  const routing = input.routing !== undefined ? input.routing : (ticket.routing ?? null);
+  if (input.routing !== undefined && input.routing !== (ticket.routing ?? null)) {
+    if (input.routing === "DIRECT" && ticket.status !== "DRAFT") {
+      throw unprocessable("Automatic department routing can only be chosen before the ticket is submitted", { projectManager: "Choose a Project Manager" });
+    }
+    set.routing = input.routing;
+  }
+  // Direct routing has no approver.
+  if (routing === "DIRECT") input = { ...input, projectManager: null };
+  if (routing === "PROJECT_MANAGER" && !(input.projectManager !== undefined ? input.projectManager : s(ticket.projectManager))) {
+    throw unprocessable("Select a Project Manager", { projectManager: "Select a Project Manager" });
+  }
   const managerChanged = input.projectManager !== undefined && s(input.projectManager) !== s(ticket.projectManager);
   if (managerChanged) {
     if (!can.changeProjectManager) throw unprocessable("The Project Manager cannot be changed in this ticket's current state", { projectManager: "Ticket is no longer editable" });
@@ -774,7 +835,8 @@ export async function updateTicket(user: CurrentUser, id: string, input: UpdateI
     }
   }
   if (input.suggestedEmployee !== undefined) {
-    if (input.suggestedEmployee) await assertSuggestion(input.suggestedEmployee, target);
+    if (input.suggestedEmployee && routing === "DIRECT") await resolveAssignee([target, ...(input.additionalDepartments ?? (ticket.additionalDepartments ?? []).map(String))], input.suggestedEmployee, true);
+    else if (input.suggestedEmployee) await assertSuggestion(input.suggestedEmployee, target);
     set.suggestedEmployee = input.suggestedEmployee ? oid(input.suggestedEmployee) : null;
   }
   if (!Object.keys(set).length) return;
@@ -827,6 +889,17 @@ export async function ticketAction(user: CurrentUser, id: string, input: ActionI
   switch (input.action) {
     case "submit": {
       need(can.submit);
+      if (ticket.routing === "DIRECT") {
+        const direct = await planDirectAssignment(s(ticket.createdBy), ticketDepartments(ticket), s(ticket.suggestedEmployee) || null);
+        await move(ticket, ["DRAFT"], direct.set, direct.push);
+        await log(base, user.id, "SUBMITTED", { fromStatus: from, toStatus: "ASSIGNED" });
+        await ensureTicketTask(ticket, user);
+        await announceDirectAssignment(base, direct.assignee, user);
+        return;
+      }
+      if (ticket.routing === "PROJECT_MANAGER" && !ticket.projectManager) {
+        throw unprocessable("Select a Project Manager before submitting", { projectManager: "Select a Project Manager" });
+      }
       await move(ticket, ["DRAFT"], { status: "PENDING_APPROVAL" });
       await log(base, user.id, "SUBMITTED", { fromStatus: from, toStatus: "PENDING_APPROVAL" });
       await ensureTicketTask(ticket, user);

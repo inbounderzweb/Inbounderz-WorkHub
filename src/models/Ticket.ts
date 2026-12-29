@@ -1,5 +1,5 @@
 import { Schema, type InferSchemaType, type Types } from "mongoose";
-import { REVIEW_STATUSES, TASK_PRIORITIES, TICKET_STATUSES } from "@/lib/constants";
+import { REVIEW_STATUSES, TASK_PRIORITIES, TICKET_ROUTINGS, TICKET_STATUSES } from "@/lib/constants";
 import { defineModel } from "./_helpers";
 
 const wholeNumber = { validator: Number.isInteger, message: "Must be a whole number" };
@@ -86,8 +86,10 @@ const TicketSchema = new Schema(
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
     /** Selected reviewer. Null keeps the department's default Project Manager routing. */
     projectManager: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    /** DIRECT = assigned straight to `suggestedEmployee` without approval; PROJECT_MANAGER = PM approves. Null on older tickets. */
+    routing: { type: String, enum: TICKET_ROUTINGS, default: null },
 
-    /** Hint for the Project Manager only. Never assigns or notifies anyone. */
+    /** PM routing: a hint for the Project Manager only. DIRECT routing: the employee the ticket is assigned to. */
     suggestedEmployee: { type: Schema.Types.ObjectId, ref: "User", default: null },
     referenceLinks: [{ type: String, trim: true, maxlength: 500 }],
     /** Requested outputs with quantities. Empty on older tickets, which keep working as before. */

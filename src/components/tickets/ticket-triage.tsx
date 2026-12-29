@@ -39,7 +39,8 @@ export function TicketTriagePanel({ ticket, onDone }: { ticket: TicketDetailDTO;
   const [pickedDept, setPickedDept] = useState<string | null>(null);
   const deptId = pickedDept ?? ticket.targetDepartment?.id;
   const { data, error, isLoading, mutate } = useSWR<WorkloadRowDTO[]>(deptId ? `/api/tickets/workload${qs({ department: deptId, ticket: ticket.id })}` : null, fetcher);
-  const [picked, setPicked] = useState<string | null>(null);
+  // On approval, start from the employee the requester suggested; the PM can still pick someone else.
+  const [picked, setPicked] = useState<string | null>(mode === "approve" ? (ticket.suggestedEmployee?.id ?? null) : null);
   const [hours, setHours] = useState(ticket.estimatedHours != null ? String(ticket.estimatedHours) : "");
   const [expected, setExpected] = useState(ticket.expectedCompletion?.slice(0, 10) ?? ticket.dueDate?.slice(0, 10) ?? "");
   const [reviewer, setReviewer] = useState<string | null>(ticket.assignedReviewer?.id ?? null);
