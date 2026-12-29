@@ -21,6 +21,7 @@ import { markSeen } from "./seen.service";
 import { accumulateLoads, finalizeLoad, loadSettings, periodCapacity } from "./workload.service";
 import { removeGrantsOnRoleChange } from "./user-access.service";
 import { DEPT_REF_FIELDS, iso, toDepartmentRef, toTaskSummary, toUserRef, USER_REF_FIELDS } from "./mappers";
+import { unseenNewRecords } from "./nav-counts.service";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -240,7 +241,9 @@ export async function listEmployees(
     User.countDocuments(filter),
   ]);
 
-  return paginate(await Promise.all(rows.map(toEmployeeDTO)), total, query.page, query.pageSize);
+  const items = await Promise.all(rows.map(toEmployeeDTO));
+  const why = await unseenNewRecords(actor, "employees", items.map((i) => i.id));
+  return paginate(items.map((i) => (why.has(i.id) ? { ...i, attention: why.get(i.id) } : i)), total, query.page, query.pageSize);
 }
 
 export async function getEmployee(actor: CurrentUser, id: string): Promise<EmployeeDetailDTO> {

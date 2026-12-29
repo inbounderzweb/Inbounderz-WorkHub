@@ -58,6 +58,7 @@ import type { Paginated, TaskListItemDTO } from "@/types/dto";
 import { changeStatus, TaskStatusMenu } from "./task-status";
 import { TaskTimerChip } from "./task-timer";
 import { QuickWorkButton } from "@/components/tasks/quick-work-dialog";
+import { ATTENTION_ROW, AttentionBadge } from "@/components/shared/attention-badge";
 
 const ALL = "__all";
 type View = "list" | "board" | "calendar";
@@ -111,10 +112,10 @@ function ListView({ items, scope, onChanged }: { items: TaskListItemDTO[]; scope
         {items.map((t) => {
           const person = scope === "mine" ? t.assignedBy : t.owner;
           return (
-            <TableRow key={t.id} className="cursor-pointer" onClick={() => router.push(`/tasks/${t.id}`)}>
+            <TableRow key={t.id} className={cn("cursor-pointer", t.attention && ATTENTION_ROW)} onClick={() => router.push(`/tasks/${t.id}`)}>
               <TableCell className="max-w-[340px] pl-4">
                 <Link href={`/tasks/${t.id}`} onClick={(e) => e.stopPropagation()} className="block min-w-0">
-                  <span className="block truncate font-medium hover:text-primary">{t.title}</span>
+                  <span className="flex min-w-0 items-center gap-2"><span className={cn("truncate hover:text-primary", t.attention ? "font-semibold" : "font-medium")}>{t.title}</span>{t.attention ? <AttentionBadge kind={t.attention} /> : null}</span>
                   <span className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span className="font-mono">{t.taskNumber}</span>
                     {t.parentTask ? <span className="truncate">↳ {t.parentTask.taskNumber}</span> : null}
@@ -221,13 +222,15 @@ function BoardView({ items, onChanged, hideClosed }: { items: TaskListItemDTO[];
                   className={cn(
                     "block space-y-2 rounded-lg border bg-card p-3 shadow-xs transition hover:border-primary/40",
                     t.allowedStatuses.length && "cursor-grab active:cursor-grabbing",
-                    dragging?.id === t.id && "opacity-50"
+                    dragging?.id === t.id && "opacity-50",
+                    t.attention && "border-primary/50 bg-primary/[0.04]"
                   )}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <span className="font-mono text-[11px] text-muted-foreground">{t.taskNumber}</span>
                     <PriorityBadge priority={t.priority} />
                   </div>
+                  {t.attention ? <AttentionBadge kind={t.attention} /> : null}
                   <p className="line-clamp-2 text-sm font-medium">{t.title}</p>
                   <p className="truncate text-xs text-muted-foreground">{t.project?.name}</p>
                   <div className="flex items-center justify-between gap-2">

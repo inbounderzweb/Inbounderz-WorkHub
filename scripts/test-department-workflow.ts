@@ -32,7 +32,7 @@ async function main() {
     const { getProject } = await import("@/services/project.service");
     const { performDepartmentAction } = await import("@/services/project-department.service");
     const { changeTaskStatus, reviewTask } = await import("@/services/task.service");
-    const { navCounts } = await import("@/services/nav-counts.service");
+    const { navCounts, unseenProjects, unseenTasks } = await import("@/services/nav-counts.service");
     const { dispatchRequirement } = await import("@/services/requirement-dispatch.service");
     const { createTicket } = await import("@/services/ticket.service");
     const { createTicketSchema } = await import("@/lib/validations/ticket");
@@ -104,10 +104,13 @@ async function main() {
     const plan = { title: "Monthly creatives", description: "Social content", priority: "HIGH", startDate: "2026-11-20", endDate: "2026-11-30", instructions: "Brand kit attached", checklist: ["QA review"], deliverables: [{ type: "Poster", quantity: 12 }, { type: "Video", quantity: 8 }] };
     await check("sidebar counts: the head must write a plan; the PM sees it once submitted", async () => {
       assert.equal((await navCounts(sharon))["/projects"], 1);
+      // The Projects list labels the same project, so the badge always has a visible row behind it.
+      assert.equal((await unseenProjects(sharon, [h.projectId])).get(h.projectId), "WORK_PLAN");
       assert.ok((await navCounts(sharon))["/notifications"] >= 1);
       await getProject(sharon, h.projectId);          // opening the project clears the badge...
       await new Promise((r) => setTimeout(r, 300));
       assert.equal((await navCounts(sharon))["/projects"] ?? 0, 0);
+      assert.equal((await unseenProjects(sharon, [h.projectId])).size, 0, "...and the label");
       await act(pm, rowOf(social), { action: "assign_head", head: sharon.id }); // ...until it changes again
       assert.equal((await navCounts(sharon))["/projects"], 1);
     });
@@ -149,10 +152,15 @@ async function main() {
       await changeTaskStatus(empA, t1, "IN_REVIEW", "done");
       assert.ok(await Notification.exists({ recipient: sharon.id, title: "Task submitted for review" }));
       assert.equal((await navCounts(sharon))["/tasks"], 1);
+      // The task the badge counts is labelled "To review" in the head's task list; empA's own task isn't new to them.
+      assert.equal((await unseenTasks(sharon, [t1])).get(t1), "TO_REVIEW");
       assert.equal((await navCounts(empA))["/my-tasks"] ?? 0, 0);
+      assert.equal((await unseenTasks(empA, [t1, t2])).has(t1), false);
       await assert.rejects(reviewTask(empB, t1, "APPROVE", ""));
       await reviewTask(sharon, t1, "REQUEST_CHANGES", "Fix kerning");
       assert.ok(await Notification.exists({ recipient: empA.id, title: "Changes requested" }));
+      assert.equal((await unseenTasks(empA, [t1])).get(t1), "CHANGES_REQUESTED", "sent back: labelled for the owner");
+      assert.equal((await navCounts(empA))["/my-tasks"], (await unseenTasks(empA, [t1, t2])).size, "badge and labels agree");
       await changeTaskStatus(empA, t1, "IN_REVIEW", "fixed");
       await reviewTask(sharon, t1, "APPROVE", "");
       assert.ok(await Notification.exists({ recipient: pm.id, title: "Task verified" }));

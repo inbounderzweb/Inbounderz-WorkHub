@@ -32,6 +32,8 @@ import { DEFAULT_PAGE_SIZE, ROLE_KEYS, ROLE_META } from "@/lib/constants";
 import { ASSIGNABLE_ROLES } from "@/lib/permissions";
 import type { EmployeeDTO, Paginated } from "@/types/dto";
 import { EmployeeStatusDialog } from "./employee-actions";
+import { ATTENTION_ROW, AttentionBadge } from "@/components/shared/attention-badge";
+import { cn } from "@/lib/utils";
 
 const ALL = "__all";
 
@@ -226,12 +228,12 @@ export function EmployeesView({
               </TableHeader>
               <TableBody className={isLoading ? "opacity-60 transition-opacity" : undefined}>
                 {data.items.map((e) => (
-                  <TableRow key={e.id}>
+                  <TableRow key={e.id} className={cn(e.attention && ATTENTION_ROW)}>
                     <TableCell className="pl-4">
                       <Link href={`/employees/${e.id}`} className="group flex items-center gap-3">
                         <UserAvatar name={e.name} src={e.avatarUrl} />
                         <span className="min-w-0">
-                          <span className="block max-w-[220px] truncate font-medium group-hover:text-primary">{e.name}</span>
+                          <span className="flex items-center gap-2"><span className="block max-w-[220px] truncate font-medium group-hover:text-primary">{e.name}</span>{e.attention ? <AttentionBadge kind={e.attention} /> : null}</span>
                           <span className="block max-w-[220px] truncate text-xs text-muted-foreground">{e.designation || e.email}</span>
                         </span>
                       </Link>

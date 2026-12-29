@@ -21,6 +21,8 @@ import { DEFAULT_PAGE_SIZE, humanize } from "@/lib/constants";
 import { fetcher, qs } from "@/lib/http";
 import type { ClientDTO, Paginated } from "@/types/dto";
 import { ClientStageBadge } from "./client-badges";
+import { ATTENTION_ROW, AttentionBadge } from "@/components/shared/attention-badge";
+import { cn } from "@/lib/utils";
 
 export function ClientsView() {
   const me = useCurrentUser();
@@ -102,12 +104,12 @@ export function ClientsView() {
               </TableHeader>
               <TableBody>
                 {data.items.map((c) => (
-                  <TableRow key={c.id} className="cursor-pointer" onClick={() => router.push(`/clients/${c.id}`)}>
+                  <TableRow key={c.id} className={cn("cursor-pointer", c.attention && ATTENTION_ROW)} onClick={() => router.push(`/clients/${c.id}`)}>
                     <TableCell>
                       <div className="flex items-center gap-3">
                         <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-md bg-brand-soft text-sm font-semibold text-primary">{initials(c.name)}</span>
                         <div className="min-w-0">
-                          <Link href={`/clients/${c.id}`} className="font-semibold hover:text-primary hover:underline" onClick={(e) => e.stopPropagation()}>{c.name}</Link>
+                          <span className="flex items-center gap-2"><Link href={`/clients/${c.id}`} className="font-semibold hover:text-primary hover:underline" onClick={(e) => e.stopPropagation()}>{c.name}</Link>{c.attention ? <AttentionBadge kind={c.attention} /> : null}</span>
                           <p className="font-mono text-xs text-muted-foreground">{c.clientCode}{c.businessCategory ? ` · ${c.businessCategory}` : ""}</p>
                         </div>
                       </div>

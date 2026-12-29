@@ -1,6 +1,7 @@
 import "server-only";
 import { scopeToDepartments } from "./service-type.service";
 import { createAllocationTasks } from "./project-tasks.service";
+import { unseenProjects } from "./nav-counts.service";
 import type { Types } from "mongoose";
 import type { z } from "zod";
 import type { CurrentUser } from "@/lib/auth/current-user";
@@ -256,9 +257,13 @@ export async function listProjects(
     Project.countDocuments(filter),
   ]);
   const ids = rows.map((r) => r._id);
-  const [progress, counts] = await Promise.all([progressFor(ids), memberCounts(ids)]);
+  const [progress, counts, attention] = await Promise.all([progressFor(ids), memberCounts(ids), unseenProjects(user, ids.map(String))]);
   return paginate(
-    rows.map((p) => toProjectDTO(p, progress.get(p._id.toString()), counts.get(p._id.toString()), !p.clientRef || ["SUPER_ADMIN", "SALES_EXECUTIVE", "PROJECT_MANAGER"].includes(user.role))),
+    rows.map((p) => {
+      const dto = toProjectDTO(p, progress.get(p._id.toString()), counts.get(p._id.toString()), !p.clientRef || ["SUPER_ADMIN", "SALES_EXECUTIVE", "PROJECT_MANAGER"].includes(user.role));
+      const why = attention.get(p._id.toString());
+      return why ? { ...dto, attention: why } : dto;
+    }),
     total,
     query.page,
     query.pageSize

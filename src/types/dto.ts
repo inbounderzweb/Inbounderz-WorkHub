@@ -39,6 +39,8 @@ export type EmployeeDTO = {
   lastLoginAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Lists only: why it counts on the sidebar badge (see Attention). */
+  attention?: Attention;
 };
 
 export type EmployeeDetailDTO = EmployeeDTO & {
@@ -90,6 +92,8 @@ export type DepartmentDTO = {
   openTasks: number;
   createdAt: string;
   updatedAt: string;
+  /** Lists only: why it counts on the sidebar badge (see Attention). */
+  attention?: Attention;
 };
 
 export type DepartmentDetailDTO = DepartmentDTO & {
@@ -179,6 +183,14 @@ export type ProgressDTO = {
   percent: number;
 };
 
+/**
+ * Why a row counts on its sidebar badge and hasn't been opened since (lists only; absent otherwise):
+ * NEW added by someone else · ASSIGNED given to you, not started · CHANGES_REQUESTED sent back to you ·
+ * TO_REVIEW waiting for your review · HANDOVER waiting for you to accept · HANDOVER_REJECTED your handover came back ·
+ * WORK_PLAN a department work plan to write or review.
+ */
+export type Attention = "NEW" | "ASSIGNED" | "CHANGES_REQUESTED" | "TO_REVIEW" | "HANDOVER" | "HANDOVER_REJECTED" | "WORK_PLAN";
+
 export type ProjectDTO = {
   id: string;
   code: string;
@@ -198,6 +210,12 @@ export type ProjectDTO = {
   progress: ProgressDTO;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Projects list only: why this project counts on the Projects badge and hasn't been opened since. NEW = added by
+   * someone else; HANDOVER = waiting for you to accept; HANDOVER_REJECTED = your handover came back; WORK_PLAN = a
+   * department work plan to write or review. Absent otherwise.
+   */
+  attention?: Attention;
 };
 
 export type ProjectMemberDTO = {
@@ -317,6 +335,8 @@ export type TaskListItemDTO = {
   /** Compact timer state for list rows. */
   liveTimer: { running: boolean; startedAt: string | null; totalSeconds: number; serverNow: string; canTrack: boolean; pauseNote: string };
   updatedAt: string;
+  /** Lists only: why it counts on the sidebar badge (see Attention). */
+  attention?: Attention;
 };
 
 export type TaskRefDTO = { id: string; taskNumber: string; title: string; status: TaskStatus };
@@ -690,6 +710,8 @@ export type ReviewQueueRowDTO = {
   submittedAt: string | null;
   isOverdue: boolean;
   canReview: boolean;
+  /** Lists only: why it counts on the sidebar badge (see Attention). */
+  attention?: Attention;
 };
 
 /** A task in the Review queue: submitted for review, sent back, or approved. */
@@ -708,6 +730,8 @@ export type TaskReviewRowDTO = {
   submittedAt: string | null;
   isOverdue: boolean;
   canReview: boolean;
+  /** Lists only: why it counts on the sidebar badge (see Attention). */
+  attention?: Attention;
 };
 
 export type ReviewerOptionDTO = {
@@ -769,6 +793,8 @@ export type ClientDTO = {
   projectCount?: number;
   /** Status of the client's most recent project, for the stage shown beside the client. */
   latestProjectStatus?: import("@/lib/constants").ProjectStatus | null;
+  /** Lists only: why it counts on the sidebar badge (see Attention). */
+  attention?: Attention;
 };
 
 export type ClientContactDTO = {

@@ -28,6 +28,7 @@ import type { DepartmentDetailDTO, DepartmentDTO, DepartmentOptionDTO, Paginated
 import { headedDepartmentIds, includesId, oid, visibleDepartmentIds, type Filter } from "./scope";
 import { markSeen } from "./seen.service";
 import { iso, toTaskSummary, toUserRef, USER_REF_FIELDS } from "./mappers";
+import { unseenNewRecords } from "./nav-counts.service";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -170,7 +171,9 @@ export async function listDepartments(
     Department.countDocuments(filter),
   ]);
   const counts = await countsFor(rows.map((r) => r._id));
-  return paginate(rows.map((r) => toDepartmentDTO(r, counts)), total, query.page, query.pageSize);
+  const items = rows.map((r) => toDepartmentDTO(r, counts));
+  const why = await unseenNewRecords(actor, "departments", items.map((i) => i.id));
+  return paginate(items.map((i) => (why.has(i.id) ? { ...i, attention: why.get(i.id) } : i)), total, query.page, query.pageSize);
 }
 
 async function permissionsFor(actor: CurrentUser, departmentId: string) {

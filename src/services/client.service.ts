@@ -43,6 +43,7 @@ import { iso, toUserRef, USER_REF_FIELDS } from "./mappers";
 import { markSeen } from "./seen.service";
 import { clientDepartmentGaps } from "./client-department.service";
 import { oid, type Filter } from "./scope";
+import { unseenNewRecords } from "./nav-counts.service";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -450,7 +451,8 @@ export async function listClients(user: CurrentUser, query: z.output<typeof clie
   }
   const latest = level === "FULL" ? await latestProjectStatuses(rows.map((r: any) => r._id)) : new Map<string, ProjectStatus>();
   const items = rows.map((r: any) => toClientDTO(r, clientRights(user, r), level === "FULL" ? { projectCount: counts.get(r._id.toString()) ?? 0, latestProjectStatus: latest.get(r._id.toString()) ?? null } : {}));
-  return paginate(items, total, query.page, query.pageSize);
+  const why = await unseenNewRecords(user, "clients", items.map((i) => i.id));
+  return paginate(items.map((i) => (why.has(i.id) ? { ...i, attention: why.get(i.id) } : i)), total, query.page, query.pageSize);
 }
 
 /* ------------------------------------------------------------------ */

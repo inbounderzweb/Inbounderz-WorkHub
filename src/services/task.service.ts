@@ -58,6 +58,7 @@ import { addTimeEntry, applyTimeEdit, findTimeEntry, toTimeLogDTO, HIDE_TIME_EDI
 import { stageForTask, stageName, stagesOfProject } from "./stage-core";
 import { markSeen } from "./seen.service";
 import { oid, type Filter } from "./scope";
+import { unseenTasks } from "./nav-counts.service";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -441,7 +442,8 @@ export async function listTaskReviews(user: CurrentUser, query: ReviewQueueQuery
       canReview: inReview && t.approvalRequired !== false && !workApprovalPending(t) && canReviewTask(ctx, t),
     };
   });
-  return paginate(items, total, query.page, query.pageSize);
+  const why = await unseenTasks(user, items.map((i) => i.id));
+  return paginate(items.map((i) => (why.has(i.id) ? { ...i, attention: why.get(i.id) } : i)), total, query.page, query.pageSize);
 }
 
 export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Paginated<TaskListItemDTO>> {
@@ -512,7 +514,9 @@ export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Pa
   }
   const total = await Task.countDocuments(filter);
   const extras = await listExtras(rows);
-  return paginate(rows.map((r) => toListItem(r, ctx, extras)), total, query.page, query.pageSize);
+  const items = rows.map((r) => toListItem(r, ctx, extras));
+  const why = await unseenTasks(user, items.map((i) => i.id));
+  return paginate(items.map((i) => (why.has(i.id) ? { ...i, attention: why.get(i.id) } : i)), total, query.page, query.pageSize);
 }
 
 export async function getTask(user: CurrentUser, id: string): Promise<TaskDetailDTO> {

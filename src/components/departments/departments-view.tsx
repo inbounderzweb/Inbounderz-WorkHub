@@ -26,6 +26,8 @@ import { useDebounce } from "@/hooks/use-debounce";
 import { fetcher, qs } from "@/lib/http";
 import type { DepartmentDTO, Paginated } from "@/types/dto";
 import { DeleteDepartmentDialog } from "./delete-department-dialog";
+import { AttentionBadge } from "@/components/shared/attention-badge";
+import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 12;
 
@@ -117,7 +119,7 @@ export function DepartmentsView() {
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {data.items.map((d) => (
-              <article key={d.id} className="group relative flex flex-col overflow-hidden rounded-lg bg-card shadow-card transition-shadow hover:shadow-flyout">
+              <article key={d.id} className={cn("group relative flex flex-col overflow-hidden rounded-lg bg-card shadow-card transition-shadow hover:shadow-flyout", d.attention && "ring-2 ring-primary/40")}>
                 <div className="h-1" style={{ backgroundColor: d.color }} />
                 <div className="flex flex-1 flex-col gap-4 p-5">
                   <div className="flex items-start gap-3">
@@ -125,9 +127,12 @@ export function DepartmentsView() {
                       {d.code.slice(0, 3)}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <Link href={`/departments/${d.id}`} className="block truncate font-semibold after:absolute after:inset-0 hover:text-primary">
-                        {d.name}
-                      </Link>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Link href={`/departments/${d.id}`} className="truncate font-semibold after:absolute after:inset-0 hover:text-primary">
+                          {d.name}
+                        </Link>
+                        {d.attention ? <AttentionBadge kind={d.attention} /> : null}
+                      </span>
                       <p className="flex items-center gap-2 text-xs text-muted-foreground">
                         <span className="font-mono">{d.code}</span>
                         {d.status === "ARCHIVED" ? <span className="rounded-full bg-muted px-1.5 py-px">Archived</span> : null}

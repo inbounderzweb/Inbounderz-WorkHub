@@ -20,6 +20,8 @@ import { fetcher, qs } from "@/lib/http";
 import { REVIEW_OVERDUE_HOURS } from "@/lib/constants";
 import type { Paginated, ReviewQueueRowDTO, TaskReviewRowDTO } from "@/types/dto";
 import { ReviewStatusBadge } from "./review-status-badge";
+import { ATTENTION_ROW, AttentionBadge } from "@/components/shared/attention-badge";
+import { cn } from "@/lib/utils";
 
 const FILTERS = [
   { value: "all", label: "All reviews" },
@@ -161,9 +163,9 @@ function TaskRows({ items }: { items: TaskReviewRowDTO[] }) {
       </TableHeader>
       <TableBody>
         {items.map((r) => (
-          <TableRow key={r.id}>
+          <TableRow key={r.id} className={cn(r.attention && ATTENTION_ROW)}>
             <TableCell className="max-w-[320px] pl-4">
-              <Link href={`/tasks/${r.id}`} className="block truncate font-medium hover:text-primary">{r.title}</Link>
+              <span className="flex min-w-0 items-center gap-2"><Link href={`/tasks/${r.id}`} className="truncate font-medium hover:text-primary">{r.title}</Link>{r.attention ? <AttentionBadge kind={r.attention} /> : null}</span>
               <span className="font-mono text-xs text-muted-foreground">{r.taskNumber}</span>
             </TableCell>
             <TableCell className="hidden max-w-[240px] lg:table-cell">
@@ -200,9 +202,9 @@ function TicketRows({ items }: { items: ReviewQueueRowDTO[] }) {
       </TableHeader>
       <TableBody>
         {items.map((r) => (
-          <TableRow key={r.id}>
+          <TableRow key={r.id} className={cn(r.attention && ATTENTION_ROW)}>
             <TableCell className="max-w-[320px] pl-4">
-              <Link href={`/tickets/${r.id}`} className="block truncate font-medium hover:text-primary">{r.title}</Link>
+              <span className="flex min-w-0 items-center gap-2"><Link href={`/tickets/${r.id}`} className="truncate font-medium hover:text-primary">{r.title}</Link>{r.attention ? <AttentionBadge kind={r.attention} /> : null}</span>
               <span className="font-mono text-xs text-muted-foreground">{r.ticketNumber}</span>
             </TableCell>
             <TableCell className="hidden lg:table-cell">{r.targetDepartment ? <DepartmentChip name={r.targetDepartment.name} color={r.targetDepartment.color} /> : "—"}</TableCell>

@@ -46,6 +46,7 @@ import { markSeen } from "./seen.service";
 import { oid, type Filter } from "./scope";
 import { headedTicketDepartmentIds, ticketCan, ticketDepartments, ticketRights, ticketTriageFilter, triageDepartmentIds, triageRecipients, type TicketRights } from "./ticket-access";
 import { hasPermission } from "@/lib/permissions";
+import { unseenTicketReviews } from "./nav-counts.service";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -440,7 +441,8 @@ export async function listReviews(user: CurrentUser, query: ReviewQueueQuery): P
       canReview: canReviewDeliverable({ userId: user.id, isAdmin: admin, ticket: t }),
     };
   });
-  return paginate(items, total, query.page, query.pageSize);
+  const why = await unseenTicketReviews(user, items.map((i) => i.id));
+  return paginate(items.map((i) => (why.has(i.id) ? { ...i, attention: why.get(i.id) } : i)), total, query.page, query.pageSize);
 }
 
 /* ------------------------------------------------------------------ */

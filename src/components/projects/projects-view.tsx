@@ -26,6 +26,7 @@ import { useDepartmentOptions } from "@/hooks/use-options";
 import { fetcher, qs } from "@/lib/http";
 import { PROJECT_STATUSES, TASK_PRIORITIES, humanize, projectStatusLabel } from "@/lib/constants";
 import { cn } from "@/lib/utils";
+import { ATTENTION_ROW, AttentionBadge } from "@/components/shared/attention-badge";
 import type { Paginated, ProjectDTO } from "@/types/dto";
 import { QuickWorkButton } from "@/components/tasks/quick-work-dialog";
 
@@ -154,11 +155,12 @@ export function ProjectsView() {
                 {data.items.map((p) => {
                   const late = p.endDate && isPast(new Date(p.endDate)) && !["COMPLETED", "CANCELLED"].includes(p.status);
                   return (
-                    <TableRow key={p.id} className="cursor-pointer" onClick={() => router.push(`/projects/${p.id}`)}>
+                    <TableRow key={p.id} className={cn("cursor-pointer", p.attention && ATTENTION_ROW)} onClick={() => router.push(`/projects/${p.id}`)}>
                       <TableCell className="pl-4">
                         <Link href={`/projects/${p.id}`} className="block min-w-0" onClick={(e) => e.stopPropagation()}>
                           <span className="flex items-center gap-2">
-                            <span className="max-w-[260px] truncate font-medium hover:text-primary">{p.name}</span>
+                            <span className={cn("max-w-[260px] truncate hover:text-primary", p.attention ? "font-semibold" : "font-medium")}>{p.name}</span>
+                            {p.attention ? <AttentionBadge kind={p.attention} /> : null}
                             {p.isArchived ? <Archive className="size-3.5 text-muted-foreground" aria-label="Archived" /> : null}
                           </span>
                           <span className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -224,3 +226,4 @@ export function ProjectsView() {
     </div>
   );
 }
+
