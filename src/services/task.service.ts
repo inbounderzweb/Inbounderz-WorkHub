@@ -1052,6 +1052,8 @@ export async function changeTaskStatus(user: CurrentUser, id: string, status: Ta
   if (from === "COMPLETED") Object.assign(set, { completedAt: null, approvedBy: null, approvedAt: null });
   await Task.updateOne({ _id: task._id }, { $set: set });
   if (status !== "IN_PROGRESS") await stopTimer(task, user.id, "AUTO", `Task moved to ${humanize(status)}`);
+  // "Start work" / "Resume work" by the owner starts the clock too, so nobody has to press Start separately.
+  else if (r.owner) await startTaskTimer(task, user.id, true);
 
   const action: ActivityAction = status === "IN_REVIEW" ? "SUBMITTED_FOR_REVIEW" : from === "COMPLETED" || from === "CANCELLED" ? "REOPENED" : "STATUS_CHANGED";
   await activity(task, user.id, action, `${humanize(from)} → ${humanize(status)}${note ? `: ${note}` : ""}`, from, status);
@@ -1270,14 +1272,30 @@ export async function setTimer(user: CurrentUser, id: string, action: "START" | 
   const other = await Task.findOne({ "timer.running": true, "timer.by": oid(user.id), _id: { $ne: task._id } }).select("taskNumber").lean();
   if (other) throw unprocessable(`Pause ${other.taskNumber} first. Only one timer can run at a time.`);
 
-  // Starting work moves the task to In Progress (runs the normal dependency / permission checks).
+  // Starting work moves the task to In Progress (runs the normal dependency / permission checks),
+  // which starts the timer itself; otherwise start it here.
   if (task.status !== "IN_PROGRESS") await changeTaskStatus(user, id, "IN_PROGRESS", "");
+  else await startTaskTimer(task, user.id, false);
+}
 
+/**
+ * Starts the owner's timer on `task`. One timer per person: with `pausePrevious` a timer running on another
+ * task is paused first (the person just chose to start this one); without it the caller has already refused.
+ */
+async function startTaskTimer(task: any, userId: string, pausePrevious: boolean): Promise<void> {
+  if (pausePrevious) {
+    const others = await Task.find({ "timer.running": true, "timer.by": oid(userId), _id: { $ne: task._id } }).select("taskNumber project timer");
+    for (const other of others) {
+      if (await stopTimer(other, userId, "PAUSED", `Paused to work on ${task.taskNumber}`)) {
+        await activity(other, userId, "TIMER_PAUSED", `Paused work: switched to ${task.taskNumber}`);
+      }
+    }
+  }
   const res = await Task.updateOne(
     { _id: task._id, "timer.running": { $ne: true } },
-    { $set: { "timer.running": true, "timer.startedAt": new Date(), "timer.by": oid(user.id) } }
+    { $set: { "timer.running": true, "timer.startedAt": new Date(), "timer.by": oid(userId) } }
   );
-  if (res.modifiedCount) await activity(task, user.id, "TIMER_STARTED", "Started working");
+  if (res.modifiedCount) await activity(task, userId, "TIMER_STARTED", "Started working");
 }
 
 /* ------------------------------------------------------------------ */
