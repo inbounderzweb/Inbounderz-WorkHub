@@ -35,8 +35,18 @@ export const RECURRING_STATUS_LABELS: Record<RecurringStatus, string> = {
   ENDED: "Ended",
 };
 
-/** How many months past the current one an unlimited service keeps generated. */
-export const UNLIMITED_LOOKAHEAD_MONTHS = 1;
+/**
+ * How many months past the current one are created ahead. 0: a month's task appears only once that month has
+ * started (on the 1st, business time), for fixed and unlimited services alike. So a finished month shows 100%
+ * until the next month opens, and nobody sees next month's work early.
+ */
+export const RECURRING_LOOKAHEAD_MONTHS = 0;
+
+/**
+ * The time zone months turn over in. A new month's task opens at midnight here, not at midnight UTC (which is
+ * 5:30 AM in India). Set NEXT_PUBLIC_APP_TIMEZONE to change it.
+ */
+export const BUSINESS_TIME_ZONE = process.env.NEXT_PUBLIC_APP_TIMEZONE || "Asia/Kolkata";
 
 const PERIOD_RX = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
@@ -59,9 +69,15 @@ export function toPeriod(year: number, month: number): string {
   return `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}`;
 }
 
-/** The calendar month of a date, in UTC (the app stores dates as UTC days). */
+const monthFormat = new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TIME_ZONE, year: "numeric", month: "2-digit" });
+
+/**
+ * The calendar month of a moment, in business time (BUSINESS_TIME_ZONE). Dates the app stores as UTC days
+ * (midnight UTC) fall on the same day there, so they keep their month.
+ */
 export function periodOf(date: Date): string {
-  return toPeriod(date.getUTCFullYear(), date.getUTCMonth() + 1);
+  const parts = monthFormat.formatToParts(date);
+  return toPeriod(Number(parts.find((p) => p.type === "year")!.value), Number(parts.find((p) => p.type === "month")!.value));
 }
 
 export function addMonths(period: string, months: number): string {
@@ -141,15 +157,16 @@ export function periodsDue(
     generatedThrough?: string | null;
   },
   currentPeriod: string,
-  lookahead = UNLIMITED_LOOKAHEAD_MONTHS
+  lookahead = RECURRING_LOOKAHEAD_MONTHS
 ): string[] {
   if (service.status !== "ACTIVE") return [];
   const last = lastPeriodOf(service);
   const from = service.generatedThrough ? addMonths(service.generatedThrough, 1) : service.startPeriod;
-  const until = last ?? addMonths(currentPeriod, lookahead);
-  // An unlimited service starting later than the window has nothing due until it gets closer.
-  const end = last ? last : comparePeriods(until, service.startPeriod) < 0 ? null : until;
-  if (!end || comparePeriods(from, end) > 0) return [];
+  const horizon = addMonths(currentPeriod, lookahead);
+  // Never past the window (months open as they arrive), and never past a fixed service's last month.
+  const end = last && comparePeriods(last, horizon) < 0 ? last : horizon;
+  // A service starting later than the window has nothing due until its first month arrives.
+  if (comparePeriods(end, service.startPeriod) < 0 || comparePeriods(from, end) > 0) return [];
   const out: string[] = [];
   for (let p = from; comparePeriods(p, end) <= 0 && out.length < MAX_RECURRING_MONTHS; p = addMonths(p, 1)) {
     if (comparePeriods(p, service.startPeriod) >= 0) out.push(p);

@@ -175,6 +175,9 @@ export async function unseenNewRecords(user: CurrentUser, kind: "clients" | "emp
 }
 
 export async function navCounts(user: CurrentUser): Promise<NavCounts> {
+  // Every page load asks for these counts, so this is where a new month is noticed even if nobody opens a project
+  // or task list (at most every 10 minutes; never throws). Imported lazily: that service builds on this one.
+  await import("./recurring-service.service").then((m) => m.sweepRecurringServices()).catch((err) => console.error("[recurring] sweep failed", err));
   const me = oid(user.id);
   const manager = hasPermission(user, "ticket:manage");
   const canTickets = hasPermission(user, "ticket:create");

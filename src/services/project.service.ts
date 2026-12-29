@@ -58,7 +58,7 @@ import { oid, type Filter } from "./scope";
 import { listAttachments } from "./attachment.service";
 import { loadHandoverView } from "./handover.service";
 import { generateProjectCode, syncManagerMembership } from "./project-core";
-import { activeRecurringCount, createRecurringServiceFor, endRecurringServicesForProject } from "./recurring-service.service";
+import { activeRecurringCount, createRecurringServiceFor, endRecurringServicesForProject, ensureProjectMonths } from "./recurring-service.service";
 import { periodOf } from "@/lib/recurring";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -257,6 +257,8 @@ export async function listProjects(
     Project.countDocuments(filter),
   ]);
   const ids = rows.map((r) => r._id);
+  // The listed projects get this month's monthly tasks before their progress is worked out.
+  await ensureProjectMonths(ids);
   const [progress, counts, attention] = await Promise.all([progressFor(ids), memberCounts(ids), unseenProjects(user, ids.map(String))]);
   return paginate(
     rows.map((p) => {
@@ -291,6 +293,8 @@ function toMemberDTO(m: any, openTasks: Map<string, number>): ProjectMemberDTO {
 export async function getProject(user: CurrentUser, id: string): Promise<ProjectDetailDTO> {
   const { ctx, project } = await loadVisibleProject(user, id);
   markSeen(user.id, "project", project._id);
+  // Opening a project opens any monthly task whose month has arrived (no scheduler needed; see ensureProjectMonths).
+  await ensureProjectMonths([project._id]);
   const p = await Project.findById(project._id)
     .populate("manager", USER_REF_FIELDS)
     .populate("departments", DEPT_REF_FIELDS)

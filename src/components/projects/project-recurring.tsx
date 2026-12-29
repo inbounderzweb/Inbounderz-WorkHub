@@ -124,7 +124,7 @@ function AddDeliverableDialog({ projectId, open, onOpenChange, onCreated }: { pr
           priority, owner, backupOwner, instructions, checklist: checklist.split("\n").map((l) => l.trim()).filter(Boolean),
         },
       });
-      toast.success(`${svc.title}: ${svc.progress.generated} monthly task${svc.progress.generated === 1 ? "" : "s"} created`);
+      toast.success(svc.progress.generated ? `${svc.title}: this month's task is created. The next one opens on the 1st of next month.` : `${svc.title}: the first task opens on the 1st of ${svc.startPeriod ? periodLabel(svc.startPeriod) : "its start month"}.`);
       onCreated(svc);
       close(false);
     } catch (err) {
@@ -304,7 +304,7 @@ function ServiceDialog({ id, open, onOpenChange, onChanged }: { id: string | nul
                   </Link>
                 </li>
               ))}
-              {!data.months.length ? <li className="px-3 py-4 text-sm text-muted-foreground">No months generated yet. The first one appears as its start month approaches.</li> : null}
+              {!data.months.length ? <li className="px-3 py-4 text-sm text-muted-foreground">No months yet. The first task opens on the 1st of its start month.</li> : null}
             </ol>
 
             {cancelling ? (

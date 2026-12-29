@@ -27,49 +27,54 @@ t("month arithmetic crosses year boundaries", () => {
   assert.equal(addMonths("2026-11", 3), "2027-02");
   assert.equal(addMonths("2027-01", -1), "2026-12");
   assert.equal(monthsBetween("2026-12", "2027-03"), 3);
-  assert.equal(periodOf(new Date("2027-03-31T23:59:59Z")), "2027-03");
+  // Months turn over at midnight India time (default business time zone), not midnight UTC.
+  assert.equal(periodOf(new Date("2027-03-31T18:29:59Z")), "2027-03", "11:59 PM IST on 31 March");
+  assert.equal(periodOf(new Date("2027-03-31T18:30:00Z")), "2027-04", "midnight IST on 1 April");
+  assert.equal(periodOf(new Date("2027-03-01T00:00:00Z")), "2027-03", "a stored day (UTC midnight) keeps its month");
   assert.equal(periodLabel("2027-02"), "February 2027");
 });
 
-t("3-month service: three separate months", () => {
-  assert.deepEqual(periodsDue(fixed("2027-01", 3), "2026-12"), ["2027-01", "2027-02", "2027-03"]);
+t("3-month service: one month at a time, each opening when its month starts", () => {
+  assert.deepEqual(periodsDue(fixed("2027-01", 3), "2026-12"), [], "nothing before it starts");
+  assert.deepEqual(periodsDue(fixed("2027-01", 3), "2027-01"), ["2027-01"], "January only, not February yet");
+  assert.deepEqual(periodsDue(fixed("2027-01", 3, "2027-01"), "2027-02"), ["2027-02"]);
+  assert.deepEqual(periodsDue(fixed("2027-01", 3, "2027-03"), "2027-05"), [], "never past its last month");
 });
 
-t("6-month service from January: January..June, titled per month", () => {
-  const due = periodsDue(fixed("2027-01", 6), "2027-01");
-  assert.deepEqual(due.map(periodLabel), ["January 2027", "February 2027", "March 2027", "April 2027", "May 2027", "June 2027"]);
-  assert.equal(instanceTitle("Poster Design", due[2]), "Poster Design – March 2027");
-  assert.deepEqual(due.map((p) => periodIndex("2027-01", p)), [1, 2, 3, 4, 5, 6]);
+t("6-month service from January: titled per month, month 3 is March", () => {
+  assert.deepEqual(periodsDue(fixed("2027-01", 6, "2027-02"), "2027-03").map(periodLabel), ["March 2027"]);
+  assert.equal(instanceTitle("Poster Design", "2027-03"), "Poster Design – March 2027");
+  assert.equal(periodIndex("2027-01", "2027-03"), 3);
 });
 
 t("12-month service crossing a year has correct month/year", () => {
-  const due = periodsDue(fixed("2026-08", 12), "2026-08");
-  assert.equal(due.length, 12);
-  assert.equal(due[0], "2026-08");
-  assert.equal(due[4], "2026-12");
-  assert.equal(due[5], "2027-01");
-  assert.equal(due[11], "2027-07");
+  assert.deepEqual(periodsDue(fixed("2026-08", 12, "2026-12"), "2027-01"), ["2027-01"]);
   assert.equal(lastPeriodOf(fixed("2026-08", 12)), "2027-07");
 });
 
-t("unlimited service: only the current and next month, never an infinite list", () => {
-  assert.deepEqual(periodsDue(unlimited("2027-01"), "2027-01"), ["2027-01", "2027-02"]);
+t("a month missed while nobody opened the app is still created (catch-up), never a future one", () => {
+  assert.deepEqual(periodsDue(fixed("2027-01", 6, "2027-01"), "2027-03"), ["2027-02", "2027-03"]);
+  assert.deepEqual(periodsDue(unlimited("2027-01", "2027-01"), "2027-03"), ["2027-02", "2027-03"]);
+});
+
+t("unlimited service: only the current month, never next month early, never an infinite list", () => {
+  assert.deepEqual(periodsDue(unlimited("2027-01"), "2027-01"), ["2027-01"]);
   assert.equal(lastPeriodOf(unlimited("2027-01")), null);
 });
 
 t("unlimited service tops up month by month as time passes", () => {
-  assert.deepEqual(periodsDue(unlimited("2027-01", "2027-02"), "2027-02"), ["2027-03"]);
+  assert.deepEqual(periodsDue(unlimited("2027-01", "2027-02"), "2027-03"), ["2027-03"]);
   assert.deepEqual(periodsDue(unlimited("2027-01", "2027-03"), "2027-02"), []);
 });
 
-t("unlimited service starting later waits until it is close", () => {
-  assert.deepEqual(periodsDue(unlimited("2027-06"), "2027-03"), []);
-  assert.deepEqual(periodsDue(unlimited("2027-06"), "2027-05"), ["2027-06"]);
+t("a service starting later waits for its first month", () => {
+  assert.deepEqual(periodsDue(unlimited("2027-06"), "2027-05"), []);
+  assert.deepEqual(periodsDue(unlimited("2027-06"), "2027-06"), ["2027-06"]);
 });
 
 t("no duplicates: re-running after generation produces nothing new", () => {
-  assert.deepEqual(periodsDue(fixed("2027-01", 3, "2027-03"), "2027-02"), []);
-  assert.deepEqual(periodsDue(unlimited("2027-01", "2027-02"), "2027-01"), []);
+  assert.deepEqual(periodsDue(fixed("2027-01", 3, "2027-02"), "2027-02"), []);
+  assert.deepEqual(periodsDue(unlimited("2027-01", "2027-02"), "2027-02"), []);
 });
 
 t("paused, cancelled or ended services generate nothing", () => {

@@ -449,7 +449,8 @@ export async function listTaskReviews(user: CurrentUser, query: ReviewQueueQuery
 export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Paginated<TaskListItemDTO>> {
   void sweepTaskDeadlines();
   // Tops up monthly recurring services (imported lazily: that service builds on this one).
-  void import("./recurring-service.service").then((m) => m.sweepRecurringServices()).catch((err) => console.error("[recurring] sweep failed", err));
+  // Awaited: on serverless hosting, work left running after the response can be cut off. Throttled, so cheap.
+  await import("./recurring-service.service").then((m) => m.sweepRecurringServices()).catch((err) => console.error("[recurring] sweep failed", err));
   if (!hasPermission(user, "task:read")) throw forbidden();
   const ctx = await accessContext(user);
   const self = oid(user.id);

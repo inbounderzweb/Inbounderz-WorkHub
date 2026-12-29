@@ -23,7 +23,7 @@ import {
   type RecurringStatus,
 } from "@/lib/recurring";
 import type { createRecurringServiceSchema, recurringActionSchema, updateRecurringServiceSchema } from "@/lib/validations/recurring";
-import { Department, Project, ProjectService, RecurringService, Task, TaskActivity } from "@/models";
+import { Attachment, DailyUpdate, Department, Notification, Project, ProjectDepartment, ProjectService, RecurringService, RequirementDispatch, SeenItem, Task, TaskActivity, TaskComment, Ticket } from "@/models";
 import type { RecurringMonthDTO, RecurringServiceDetailDTO, RecurringServiceDTO } from "@/types/dto";
 import { accessContext, canManageProject, canViewProject } from "./access";
 import { DEPT_REF_FIELDS, iso, toDepartmentRef, toUserRef, USER_REF_FIELDS } from "./mappers";
@@ -130,6 +130,108 @@ export async function generateMonths(serviceId: Types.ObjectId | string, now: Da
   return created;
 }
 
+/**
+ * Months created ahead of time (before the lookahead became 0, or a service whose start was moved) are taken back
+ * while nobody has touched them: no status change, no time, no comments, files, tickets, daily updates, subtasks
+ * or dependants, and no activity beyond being created and assigned. They come back on their own when their month
+ * starts. A future month someone already worked on is kept as it is. Returns how many were removed.
+ */
+export async function withdrawFutureMonths(svc: any, current: string): Promise<number> {
+  if (!svc.generatedThrough || comparePeriods(svc.generatedThrough, current) <= 0) return 0;
+  const future: any[] = await Task.find({
+    recurringService: svc._id,
+    period: { $gt: current },
+    status: { $in: NOT_STARTED },
+    submittedAt: null,
+    completedAt: null,
+    "timer.running": { $ne: true },
+    "timer.totalSeconds": { $in: [0, null] },
+    "timeLog.0": { $exists: false },
+  }).select("_id period").lean();
+  const ids = future.map((t) => t._id);
+  const touched = new Set<string>();
+  if (ids.length) {
+    const [comments, files, tickets, updates, children, dependants, people, plans, dispatches] = await Promise.all([
+      TaskComment.distinct("task", { task: { $in: ids } }),
+      Attachment.distinct("entityId", { entityType: "Task", entityId: { $in: ids } }),
+      Ticket.distinct("task", { task: { $in: ids } }),
+      DailyUpdate.distinct("task", { task: { $in: ids } }),
+      Task.distinct("parentTask", { parentTask: { $in: ids } }),
+      Task.distinct("dependencies", { dependencies: { $in: ids } }),
+      TaskActivity.distinct("task", { task: { $in: ids }, action: { $nin: ["CREATED", "ASSIGNED"] } }),
+      ProjectDepartment.distinct("task", { task: { $in: ids } }),
+      RequirementDispatch.distinct("task", { task: { $in: ids } }).catch(() => []),
+    ]);
+    for (const list of [comments, files, tickets, updates, children, dependants, people, plans, dispatches]) for (const id of list as unknown[]) if (id) touched.add(String(id));
+  }
+  const remove = ids.filter((id) => !touched.has(String(id)));
+  if (remove.length) {
+    await Task.deleteMany({ _id: { $in: remove }, status: { $in: NOT_STARTED } });
+    await Promise.all([
+      TaskActivity.deleteMany({ task: { $in: remove } }),
+      // Links to a removed month would open "not found"; the month's own notice comes again when it opens.
+      Notification.deleteMany({ entityType: "Task", entityId: { $in: remove } }),
+      SeenItem.deleteMany({ kind: "task", entity: { $in: remove } }),
+    ]);
+  }
+  // Generated up to: the current month, or the latest future month that was kept.
+  const kept = await Task.find({ recurringService: svc._id, period: { $gt: current } }).sort({ period: -1 }).limit(1).select("period").lean();
+  const through = (kept[0] as any)?.period ?? (comparePeriods(svc.startPeriod, current) > 0 ? null : current);
+  await RecurringService.updateOne({ _id: svc._id }, { $set: { generatedThrough: through } });
+  if (remove.length) {
+    await refreshProjectProgress(svc.project);
+    console.info(`[recurring] withdrew ${remove.length} future month(s) of service ${String(svc._id)}`);
+  }
+  return remove.length;
+}
+
+/** Brings one service up to date for this month: takes back early months, then opens any month that has arrived. */
+async function bringUpToDate(svc: any, now: Date): Promise<void> {
+  const current = periodOf(now);
+  await withdrawFutureMonths(svc, current);
+  if (svc.status !== "ACTIVE") return;
+  const created = await generateMonths(svc._id, now);
+  if (created.length) {
+    const project: any = await Project.findById(svc.project).select("name manager").lean();
+    if (project) await announceMonths(svc, project, created, null);
+  }
+}
+
+/**
+ * Called whenever projects are opened or listed, so a month never depends on a scheduler: the first person to
+ * look at a project after the 1st (anyone who can see it, the Project Manager included) opens its new month.
+ * Only services that are behind or ahead of the current month are touched, so an up-to-date project costs one
+ * small query. Never throws: a page must load even if this fails (the next visit retries).
+ */
+export async function ensureProjectMonths(projectIds: (Types.ObjectId | string)[], now: Date = new Date()): Promise<void> {
+  if (!projectIds.length) return;
+  await ensureMonths({ project: { $in: projectIds.map((id) => oid(String(id))) } }, now);
+}
+
+/** Every service matching `scope` that is behind (a month has arrived) or ahead (months created early). */
+async function ensureMonths(scope: Record<string, unknown>, now: Date): Promise<void> {
+  try {
+    const current = periodOf(now);
+    const stale: any[] = await RecurringService.find({
+      ...scope,
+      status: { $in: ["ACTIVE", "PAUSED"] },
+      $or: [
+        { status: "ACTIVE", startPeriod: { $lte: current }, $or: [{ generatedThrough: null }, { generatedThrough: { $lt: current } }] },
+        { generatedThrough: { $gt: current } },
+      ],
+    }).limit(1000).lean();
+    for (const svc of stale) {
+      try {
+        await bringUpToDate(svc, now);
+      } catch (err) {
+        console.error("[recurring] couldn't bring service up to date", String(svc._id), err);
+      }
+    }
+  } catch (err) {
+    console.error("[recurring] month check failed", err);
+  }
+}
+
 async function announceMonths(svc: any, project: any, created: { id: string; period: string; owner: string | null }[], actorId: string | null) {
   if (!created.length) return;
   const assigned = created.filter((c) => c.owner);
@@ -166,7 +268,7 @@ async function announceMonths(svc: any, project: any, created: { id: string; per
 
 let lastSweep = 0;
 /**
- * Keeps every active service up to date: tops up unlimited services month by month, warns once when a
+ * Keeps every active service up to date: opens each month's task once the month starts, warns once when a
  * finite service is about to run out, and ends services whose months are all done or whose project
  * closed. There is no scheduler in this app, so like the task deadline sweep it runs opportunistically
  * (at most every 10 minutes) when tasks or services are listed. Every step is idempotent.
@@ -177,15 +279,11 @@ export async function sweepRecurringServices(force = false): Promise<void> {
   try {
     const now = new Date();
     const current = periodOf(now);
-    const services: any[] = await RecurringService.find({ status: "ACTIVE" }).limit(500).lean();
+    // Months first: only services behind or ahead of this month are touched.
+    await ensureMonths({}, now);
+    const services: any[] = await RecurringService.find({ status: "ACTIVE", durationType: "FIXED" }).limit(1000).lean();
     for (const svc of services) {
       try {
-        const created = await generateMonths(svc._id, now);
-        if (created.length) {
-          const project: any = await Project.findById(svc.project).select("name manager").lean();
-          if (project) await announceMonths(svc, project, created, null);
-        }
-        if (svc.durationType !== "FIXED") continue;
         const last = lastPeriodOf(svc)!;
         // Ending soon: the last month is this month or next.
         if (!svc.endingSoonNotified && comparePeriods(last, addMonths(current, 1)) <= 0) {
@@ -204,7 +302,8 @@ export async function sweepRecurringServices(force = false): Promise<void> {
           }
         }
         // Finished: every month generated and none still open.
-        if (svc.generatedThrough === last && comparePeriods(current, last) >= 0) {
+        const through = (await RecurringService.findById(svc._id).select("generatedThrough").lean() as any)?.generatedThrough;
+        if (through === last && comparePeriods(current, last) >= 0) {
           const open = await Task.exists({ recurringService: svc._id, status: { $nin: ["COMPLETED", "CANCELLED"] } });
           if (!open) await endService(svc, null, "ENDED", "All months delivered");
         }

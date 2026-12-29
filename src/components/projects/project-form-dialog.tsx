@@ -639,7 +639,7 @@ function ProjectFormContents({
         <div className="space-y-3">
           <p className="text-xs text-muted-foreground">
             Add each deliverable the client needs every month. Months start in <strong className="font-medium text-foreground">{periodLabel(startPeriod)}</strong> (the project start date).
-            If no duration is chosen it runs every month until the project is closed.
+            If no duration is chosen it runs every month until the project is closed. Each month&apos;s task opens on the 1st of that month.
           </p>
           {suggestions.length ? (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -703,7 +703,7 @@ function ProjectFormContents({
           </div>
         ))}
       </div>
-      <p className="text-xs text-muted-foreground">The project manager is added to the team automatically. {deliveryType === "MONTHLY" ? <><strong className="font-medium text-foreground">Each monthly deliverable gets one task per month</strong> (a fixed duration creates all its months now; an open-ended one adds each new month as it comes). Departments without a monthly deliverable get the usual task. </> : null}<strong className="font-medium text-foreground">Each allocated person gets their own task in My Tasks</strong> when you save; a department with nobody allocated sends its task to its Department Head. The department message becomes the task&apos;s instructions. People allocated later from the Team tab get theirs too.</p>
+      <p className="text-xs text-muted-foreground">The project manager is added to the team automatically. {deliveryType === "MONTHLY" ? <><strong className="font-medium text-foreground">Each monthly deliverable gets one task per month</strong> (only the current month&apos;s task is created now; each later month&apos;s task opens on the 1st of that month). Departments without a monthly deliverable get the usual task. </> : null}<strong className="font-medium text-foreground">Each allocated person gets their own task in My Tasks</strong> when you save; a department with nobody allocated sends its task to its Department Head. The department message becomes the task&apos;s instructions. People allocated later from the Team tab get theirs too.</p>
     </div>
   );
 
