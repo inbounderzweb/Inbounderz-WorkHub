@@ -30,6 +30,8 @@ import {
   List,
   ListChecks,
   Plus,
+  Repeat,
+  Zap,
   Search,
   UserRoundCog,
 } from "lucide-react";
@@ -47,7 +49,7 @@ import { PriorityBadge, TASK_STATUS_COLORS } from "@/components/shared/badges";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { useCan } from "@/components/providers/user-provider";
 import { useDebounce } from "@/hooks/use-debounce";
-import { useDepartmentOptions } from "@/hooks/use-options";
+import { useDepartmentOptions, useEmployeeOptions } from "@/hooks/use-options";
 import { useProjectOptions } from "@/hooks/use-work-options";
 import { fetcher, qs } from "@/lib/http";
 import { TASK_PRIORITIES, TASK_STATUSES, humanize, type TaskStatus } from "@/lib/constants";
@@ -55,6 +57,7 @@ import { cn } from "@/lib/utils";
 import type { Paginated, TaskListItemDTO } from "@/types/dto";
 import { changeStatus, TaskStatusMenu } from "./task-status";
 import { TaskTimerChip } from "./task-timer";
+import { QuickWorkButton } from "@/components/tasks/quick-work-dialog";
 
 const ALL = "__all";
 type View = "list" | "board" | "calendar";
@@ -72,6 +75,8 @@ function DueLabel({ t }: { t: TaskListItemDTO }) {
 function TaskMeta({ t }: { t: TaskListItemDTO }) {
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+      {t.quickWork ? <span className="inline-flex items-center gap-0.5 font-medium text-amber-700" title="Quick work"><Zap className="size-3" /> Quick work{t.quickWork.service ? ` · ${t.quickWork.service}` : ""}</span> : null}
+      {t.recurring ? <span className="inline-flex items-center gap-0.5 font-medium text-sky-700" title="One month of a recurring service"><Repeat className="size-3" /> Monthly · {t.recurring.label}</span> : null}
       {t.workApprovalStatus === "PENDING" ? <span className="font-medium text-violet-700">Pending PM approval</span> : null}
       {t.workApprovalStatus === "CHANGES_REQUESTED" ? <span className="font-medium text-orange-700">Work request needs changes</span> : null}
       {t.isBlocked ? <span className="inline-flex items-center gap-0.5 font-medium text-red-600"><AlertOctagon className="size-3" /> Blocked</span> : null}
@@ -317,6 +322,10 @@ export function TasksView({
   const [status, setStatus] = useState("");
   const [priority, setPriority] = useState("");
   const [due, setDue] = useState("");
+  const [kind, setKind] = useState("");
+  const [period, setPeriod] = useState("");
+  const [client, setClient] = useState("");
+  const [owner, setOwner] = useState("");
   const [sort, setSort] = useState("dueDate");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -333,6 +342,10 @@ export function TasksView({
     department,
     status: statusParam,
     priority,
+    kind,
+    period,
+    client,
+    owner,
     due: view === "calendar" ? "" : due,
     sort,
     ...(view === "list"
@@ -349,11 +362,17 @@ export function TasksView({
   const { data, error, isLoading, mutate } = useSWR<Paginated<TaskListItemDTO>>(`/api/tasks${qs(params)}`, fetcher, { keepPreviousData: true });
   const { data: projects } = useProjectOptions(!projectId);
   const { data: departments } = useDepartmentOptions();
+  const { data: people } = useEmployeeOptions({ status: "ACTIVE" }, scope === "all");
+  const clients = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const p of projects ?? []) if (p.clientRef) seen.set(p.clientRef.id, p.clientRef.name);
+    return [...seen].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [projects]);
   const canCreate = projectId ? !!canCreateInProject : canManage && !!projects?.some((p) => p.canRequestTasks);
 
-  const filtersActive = !!(q || (!projectId && project) || department || status || priority || due || workQueue);
+  const filtersActive = !!(q || (!projectId && project) || department || status || priority || due || workQueue || kind || period || client || owner);
   const reset = () => {
-    setQ(""); if (!projectId) setProject(""); setDepartment(""); setStatus(""); setPriority(""); setDue(""); setWorkQueue(""); setPage(1);
+    setQ(""); if (!projectId) setProject(""); setDepartment(""); setStatus(""); setPriority(""); setDue(""); setWorkQueue(""); setKind(""); setPeriod(""); setClient(""); setOwner(""); setPage(1);
   };
   const set = (fn: (v: string) => void) => (v: string) => { fn(v === ALL ? "" : v); setPage(1); };
   const items = useMemo(() => data?.items ?? [], [data]);
@@ -364,7 +383,7 @@ export function TasksView({
         <PageHeader
           title={scope === "mine" ? "My Tasks" : "All Tasks"}
           description={scope === "mine" ? "Tasks you own or collaborate on." : "Tasks across the projects and departments you manage."}
-          actions={canCreate ? <Button onClick={() => openForm("/tasks/new", { project: projectId })}><Plus /> New task</Button> : null}
+          actions={canCreate ? <div className="flex gap-2"><QuickWorkButton project={projectId} /><Button onClick={() => openForm("/tasks/new", { project: projectId })}><Plus /> New task</Button></div> : null}
         />
       ) : null}
 
@@ -391,6 +410,34 @@ export function TasksView({
               <SelectTrigger className="w-full sm:w-52" aria-label="Work requests"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value={ALL}>All project work</SelectItem><SelectItem value="pending">Awaiting PM approval</SelectItem><SelectItem value="unassigned">Needs an assignee</SelectItem></SelectContent>
             </Select> : null}
+            <Select value={kind || ALL} onValueChange={set(setKind)}>
+              <SelectTrigger className="w-full sm:w-44" aria-label="Task type"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>All tasks</SelectItem>
+                <SelectItem value="one-time">One-time tasks</SelectItem>
+                <SelectItem value="recurring">Monthly recurring</SelectItem>
+                <SelectItem value="quick">Quick work</SelectItem>
+              </SelectContent>
+            </Select>
+            <Input type="month" value={period} onChange={(e) => { setPeriod(e.target.value); setPage(1); }} className="w-full sm:w-40" aria-label="Recurring month" title="Month of recurring work" />
+            {!projectId && clients.length ? (
+              <Select value={client || ALL} onValueChange={set(setClient)}>
+                <SelectTrigger className="w-full sm:w-44" aria-label="Client"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>All clients</SelectItem>
+                  {clients.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            ) : null}
+            {scope === "all" && people?.length ? (
+              <Select value={owner || ALL} onValueChange={set(setOwner)}>
+                <SelectTrigger className="w-full sm:w-44" aria-label="Employee"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>All employees</SelectItem>
+                  {people.map((e) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            ) : null}
             {!projectId ? (
               <Select value={project || ALL} onValueChange={set(setProject)}>
                 <SelectTrigger className="w-full sm:w-48" aria-label="Project"><SelectValue /></SelectTrigger>
@@ -430,6 +477,7 @@ export function TasksView({
                   <SelectItem value="overdue">Overdue</SelectItem>
                   <SelectItem value="today">Due today</SelectItem>
                   <SelectItem value="week">Next 7 days</SelectItem>
+                  <SelectItem value="upcoming">Upcoming (not started)</SelectItem>
                   <SelectItem value="none">No due date</SelectItem>
                 </SelectContent>
               </Select>

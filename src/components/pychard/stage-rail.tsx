@@ -23,7 +23,7 @@ export function StageRail({ stages, focus, selected, onSelect }: { stages: Pycha
                 onClick={() => onSelect(s.key)}
                 aria-pressed={selected === s.key}
                 aria-label={`${s.name}: ${s.progress.percent}% complete, ${s.status.toLowerCase()}`}
-                className={cn("group flex w-32 flex-col items-center gap-2 rounded-xl px-2 py-3 text-center transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)]", (selected === s.key || isFocus) && "bg-white/[0.06]")}
+                className={cn("group flex w-32 flex-col items-center gap-2 rounded-xl px-2 py-3 text-center transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)]", (selected === s.key || isFocus) && "bg-foreground/[0.06]")}
               >
                 <span
                   className={cn("relative flex size-14 items-center justify-center rounded-2xl border-2 transition-transform group-hover:scale-105 motion-reduce:transition-none", s.status === "PENDING" && "border-dashed")}

@@ -46,7 +46,7 @@ export function ActivityFeed({ project, from, to, className, title = "Recent act
         }
       />
       {!data && isLoading ? (
-        <div className="space-y-3 p-5">{[0, 1, 2, 3].map((i) => <div key={i} className="h-10 animate-pulse rounded-lg bg-white/5 motion-reduce:animate-none" />)}</div>
+        <div className="space-y-3 p-5">{[0, 1, 2, 3].map((i) => <div key={i} className="h-10 animate-pulse rounded-lg bg-foreground/5 motion-reduce:animate-none" />)}</div>
       ) : !data?.items.length ? (
         <Empty title="Nothing here yet">Activity on the projects you can see shows up here as it happens.</Empty>
       ) : (
@@ -57,7 +57,7 @@ export function ActivityFeed({ project, from, to, className, title = "Recent act
               const href = a.entity.type === "Task" ? `/tasks/${a.entity.id}` : `/pychard/projects/${a.entity.id}`;
               return (
                 <li key={`${a.source}-${a.id}`} className="flex gap-3 px-5 py-3">
-                  <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-muted-foreground"><Icon className="size-3.5" /></span>
+                  <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground/[0.06] text-muted-foreground"><Icon className="size-3.5" /></span>
                   <div className="min-w-0 flex-1 text-sm">
                     <p className="leading-snug"><span className="font-medium">{a.actor?.name ?? "System"}</span> <span className="text-muted-foreground">{a.description}</span></p>
                     <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">

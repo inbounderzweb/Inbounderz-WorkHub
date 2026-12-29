@@ -45,7 +45,7 @@ export function Ring({ percent, size = 112, stroke = 9, color = "var(--py-done)"
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }} role="img" aria-label={`${p}% complete`}>
       <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="oklch(1 0 0 / 0.08)" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeOpacity={0.09} strokeWidth={stroke} />
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - p / 100)} className="transition-[stroke-dashoffset] duration-700 ease-out motion-reduce:transition-none" />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
@@ -61,7 +61,7 @@ export function ProgressBar({ p, className }: { p: PychardProgress; className?: 
   const counted = Math.max(1, p.total - p.cancelled);
   const w = (n: number) => `${(n / counted) * 100}%`;
   return (
-    <div className={cn("flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]", className)} aria-hidden>
+    <div className={cn("flex h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.07]", className)} aria-hidden>
       <span style={{ width: w(p.completed), background: "var(--py-done)" }} />
       <span style={{ width: w(p.inProgress), background: "var(--py-active)" }} />
     </div>
@@ -119,7 +119,7 @@ export function Empty({ title, children }: { title: string; children?: React.Rea
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn("animate-pulse rounded-2xl bg-white/[0.05] motion-reduce:animate-none", className)} />;
+  return <div className={cn("animate-pulse rounded-2xl bg-foreground/[0.05] motion-reduce:animate-none", className)} />;
 }
 
 export function ErrorBox({ error, onRetry }: { error: Error & { status?: number }; onRetry?: () => void }) {

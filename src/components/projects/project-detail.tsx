@@ -47,6 +47,7 @@ import { ProjectTimeline } from "./project-timeline";
 import { ProjectCalendar } from "./project-calendar";
 import { ProjectHandover } from "./project-handover";
 import { ProjectClosePanel } from "./project-close";
+import { ProjectRecurringServices } from "./project-recurring";
 import { useCan } from "@/components/providers/user-provider";
 import { useWorkTickets, WorkTicketList } from "@/components/tickets/work-tickets";
 
@@ -74,7 +75,8 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
 export function ProjectDetail({ id }: { id: string }) {
   const { data: p, error, isLoading, mutate } = useSWR<ProjectDetailDTO>(`/api/projects/${id}`, fetcher);
   // Reminders link straight to the calendar with ?tab=calendar.
-  const startTab = useSearchParams().get("tab") === "calendar" ? "calendar" : "overview";
+  const tabParam = useSearchParams().get("tab");
+  const startTab = tabParam === "calendar" || tabParam === "recurring" ? tabParam : "overview";
   const openForm = useOpenForm();
   const [archiveOpen, setArchiveOpen] = useState(false);
   
@@ -187,6 +189,7 @@ export function ProjectDetail({ id }: { id: string }) {
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="tasks">Tasks ({pg.total})</TabsTrigger>
           {canRaiseTicket ? <TabsTrigger value="tickets">Tickets{tickets ? ` (${tickets.length})` : ""}</TabsTrigger> : null}
+          <TabsTrigger value="recurring">Recurring</TabsTrigger>
           <TabsTrigger value="calendar">Calendar</TabsTrigger>
           <TabsTrigger value="team">Team ({p.members.length})</TabsTrigger>
           <TabsTrigger value="documents">Documents ({p.documents.length})</TabsTrigger>
@@ -235,6 +238,10 @@ export function ProjectDetail({ id }: { id: string }) {
             </div>
           </TabsContent>
         ) : null}
+
+        <TabsContent value="recurring">
+          <ProjectRecurringServices projectId={p.id} canManage={p.can.edit && !["COMPLETED", "CANCELLED"].includes(p.status)} />
+        </TabsContent>
 
         <TabsContent value="calendar">
           <ProjectCalendar projectId={p.id} />

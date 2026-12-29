@@ -11,11 +11,14 @@ import { ActivityFeed } from "./activity-feed";
 import { FilterBar, keepRange, usePychardFilters, type PychardFilters } from "./filters";
 import { LiveBadge, usePychardLive } from "./use-live";
 import { Empty, ErrorBox, Glass, HealthBadge, Kpi, PanelHead, ProgressBar, Ring, shortDay, Skeleton } from "./ui";
+import { ThemeToggle } from "./theme";
+import { TimeSpentPanel } from "./time-spent";
 
 const REPORTS = [
   ["projects", "Project completion & health"],
   ["departments", "Department performance"],
   ["contributions", "Employee contributions"],
+  ["time", "Time spent (hours)"],
   ["delayed", "Delayed & blocked tasks"],
   ["milestones", "Milestones"],
   ["activity", "Project activity"],
@@ -26,13 +29,13 @@ export function ExportMenu({ can, filters }: { can: PychardCan; filters: Pychard
   const types = REPORTS.filter(([t]) => (t !== "contributions" || can.contributions) && (t !== "activity" || can.activity));
   return (
     <details className="relative">
-      <summary className="inline-flex h-9 cursor-pointer list-none items-center gap-2 rounded-lg border border-border px-3 text-sm hover:bg-white/5 [&::-webkit-details-marker]:hidden">
+      <summary className="inline-flex h-9 cursor-pointer list-none items-center gap-2 rounded-lg border border-border px-3 text-sm hover:bg-foreground/5 [&::-webkit-details-marker]:hidden">
         <Download className="size-4" /> Export
       </summary>
       <div className="py-glass absolute right-0 z-20 mt-2 w-64 rounded-xl p-1.5">
         <p className="px-2.5 py-1.5 text-[11px] text-muted-foreground">CSV, with the filters applied</p>
         {types.map(([t, label]) => (
-          <a key={t} href={`/api/pychard/reports${qs({ type: t, ...filters })}`} className="block rounded-lg px-2.5 py-2 text-sm hover:bg-white/[0.07]" download>{label}</a>
+          <a key={t} href={`/api/pychard/reports${qs({ type: t, ...filters })}`} className="block rounded-lg px-2.5 py-2 text-sm hover:bg-foreground/[0.07]" download>{label}</a>
         ))}
       </div>
     </details>
@@ -51,7 +54,7 @@ function Deadlines({ items }: { items: PychardDeadline[] }) {
             const href = d.kind === "TASK" ? `/tasks/${d.id}` : d.project ? `/pychard/projects/${d.project.id}` : "#";
             return (
               <li key={`${d.kind}-${d.id}`}>
-                <Link href={href} className="flex items-center gap-3 px-5 py-2.5 hover:bg-white/[0.03]">
+                <Link href={href} className="flex items-center gap-3 px-5 py-2.5 hover:bg-foreground/[0.03]">
                   <Icon className="size-4 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm">{d.title}</span>
@@ -76,7 +79,7 @@ function WorkloadPanel({ filters }: { filters: PychardFilters }) {
       <PanelHead eyebrow="This week" title="Employee workload" description="Same figures as the Workload page. Rebalancing is always a manual decision there." action={<Link href="/workload" className="inline-flex items-center gap-1 text-xs text-primary hover:underline">Rebalance <ArrowUpRight className="size-3" /></Link>} />
       {!data ? <div className="p-5"><Skeleton className="h-40" /></div> : (
         <div className="space-y-5 p-5">
-          <div className="flex h-2.5 overflow-hidden rounded-full bg-white/5" aria-label="Workload distribution">
+          <div className="flex h-2.5 overflow-hidden rounded-full bg-foreground/5" aria-label="Workload distribution">
             {CATEGORY_ORDER.map((c) => data.overview.total ? <span key={c} title={`${CATEGORY[c].label}: ${data.overview.counts[c]}`} style={{ width: `${(data.overview.counts[c] / data.overview.total) * 100}%`, background: CATEGORY[c].color }} /> : null)}
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3">
@@ -90,7 +93,7 @@ function WorkloadPanel({ filters }: { filters: PychardFilters }) {
             {data.employees.items.map((e) => (
               <li key={e.id} className="grid grid-cols-[minmax(0,1fr)_7rem_2.75rem] items-center gap-3 text-sm">
                 <Link href={`/pychard/people/${e.id}${keepRange(filters)}`} className="truncate hover:text-primary">{e.name}<span className="ml-1.5 text-xs text-muted-foreground">{e.department?.name}</span></Link>
-                <span className="h-1.5 overflow-hidden rounded-full bg-white/[0.07]"><span className="block h-full rounded-full" style={{ width: `${Math.min(100, e.utilization)}%`, background: CATEGORY[e.category].color }} /></span>
+                <span className="h-1.5 overflow-hidden rounded-full bg-foreground/[0.07]"><span className="block h-full rounded-full" style={{ width: `${Math.min(100, e.utilization)}%`, background: CATEGORY[e.category].color }} /></span>
                 <span className="py-num text-right text-xs text-muted-foreground">{e.utilization}%</span>
               </li>
             ))}
@@ -111,11 +114,12 @@ export function PychardDashboard() {
       <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="py-eyebrow">Project intelligence</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight">Pychard <span className="bg-gradient-to-r from-violet-300 via-indigo-300 to-sky-300 bg-clip-text text-transparent">3D</span></h1>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight">Pychard <span className="bg-gradient-to-r from-violet-600 via-indigo-600 to-sky-600 dark:from-violet-300 dark:via-indigo-300 dark:to-sky-300 bg-clip-text text-transparent">3D</span></h1>
           <p className="mt-1 text-sm text-muted-foreground">Every figure comes from live tasks, milestones and reviews in projects you can see.{data ? ` Date-based figures cover ${data.range.from} to ${data.range.to}.` : ""}</p>
         </div>
         <div className="flex items-center gap-2">
           <LiveBadge state={live} />
+          <ThemeToggle />
           {data ? <ExportMenu can={data.can} filters={filters} /> : null}
         </div>
       </header>
@@ -148,7 +152,7 @@ export function PychardDashboard() {
                 <ul className="max-h-[560px] divide-y divide-border overflow-y-auto">
                   {data.projects.map((p) => (
                     <li key={p.id}>
-                      <Link href={`/pychard/projects/${p.id}`} className="grid gap-3 px-5 py-3.5 hover:bg-white/[0.03] sm:grid-cols-[minmax(0,1fr)_10rem_7rem]">
+                      <Link href={`/pychard/projects/${p.id}`} className="grid gap-3 px-5 py-3.5 hover:bg-foreground/[0.03] sm:grid-cols-[minmax(0,1fr)_10rem_7rem]">
                         <span className="min-w-0">
                           <span className="flex items-center gap-2"><span className="truncate font-medium">{p.name}</span><HealthBadge health={p.health} /></span>
                           <span className="mt-0.5 block truncate text-xs text-muted-foreground">{p.code}{p.manager ? ` · ${p.manager.name}` : ""} · {p.reasons.join(" · ")}</span>
@@ -174,7 +178,7 @@ export function PychardDashboard() {
                 <ul className="divide-y divide-border">
                   {data.departments.map((d) => (
                     <li key={d.id}>
-                      <Link href={`/pychard/departments/${d.id}${keepRange(filters)}`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,9rem)_4.5rem] items-center gap-4 px-5 py-3 hover:bg-white/[0.03]">
+                      <Link href={`/pychard/departments/${d.id}${keepRange(filters)}`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,9rem)_4.5rem] items-center gap-4 px-5 py-3 hover:bg-foreground/[0.03]">
                         <span className="flex min-w-0 items-center gap-2.5"><span className="size-2.5 shrink-0 rounded-full" style={{ background: d.color }} /><span className="truncate text-sm font-medium">{d.name}</span></span>
                         <span className="space-y-1"><ProgressBar p={d.progress} /><span className="block text-[11px] text-muted-foreground">{d.progress.completed}/{d.progress.total - d.progress.cancelled} · {d.people} people{d.progress.blocked ? ` · ${d.progress.blocked} blocked` : ""}</span></span>
                         <span className="text-right"><span className="py-num block text-sm font-semibold">{d.completedInRange}</span><span className="text-[11px] text-muted-foreground">done in range</span></span>
@@ -188,6 +192,8 @@ export function PychardDashboard() {
               <Glass className="flex flex-col items-center justify-center px-6 py-10 text-center text-sm text-muted-foreground"><Gauge className="mb-2 size-5" />Workload isn&apos;t part of your Pychard access.</Glass>
             )}
           </div>
+
+          <TimeSpentPanel filters={filters} />
 
           {data.can.activity ? <ActivityFeed from={filters.from} to={filters.to} project={filters.project || undefined} /> : null}
         </>

@@ -27,6 +27,7 @@ import { fetcher, qs } from "@/lib/http";
 import { PROJECT_STATUSES, TASK_PRIORITIES, humanize, projectStatusLabel } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { Paginated, ProjectDTO } from "@/types/dto";
+import { QuickWorkButton } from "@/components/tasks/quick-work-dialog";
 
 const ALL = "__all";
 // The list opens on everything still running; closed projects are one toggle away.
@@ -67,7 +68,7 @@ export function ProjectsView() {
       <PageHeader
         title="Projects"
         description="Client and internal projects, their teams and delivery progress."
-        actions={canCreate ? <Button onClick={() => openForm("/projects/new")}><Plus /> New project</Button> : null}
+        actions={<div className="flex gap-2"><QuickWorkButton />{canCreate ? <Button onClick={() => openForm("/projects/new")}><Plus /> New project</Button> : null}</div>}
       />
 
       <div className="overflow-hidden rounded-lg bg-card shadow-card">

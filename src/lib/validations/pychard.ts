@@ -31,7 +31,11 @@ export const pychardActivitySchema = z.object({
   pageSize: z.coerce.number().int().min(5).max(50).default(20),
 });
 
-export const REPORT_TYPES = ["projects", "departments", "contributions", "delayed", "milestones", "activity"] as const;
+/** Time spent: the dashboard filters, plus "range" (sessions started in the dates) or "all" (every session). */
+export const pychardTimeSchema = z.object({ period: z.enum(["range", "all"]).optional().default("range") }).and(pychardFilterSchema);
+export type PychardTimeInput = z.output<typeof pychardTimeSchema>;
+
+export const REPORT_TYPES = ["projects", "departments", "contributions", "time", "delayed", "milestones", "activity"] as const;
 export const pychardReportSchema = z.object({ type: z.enum(REPORT_TYPES) }).and(pychardFilterSchema);
 
 /**

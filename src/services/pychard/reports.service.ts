@@ -8,6 +8,7 @@ import { USER_REF_FIELDS } from "../mappers";
 import { pychardActivity } from "./activity.service";
 import { pychardDepartment, pychardOverview } from "./analytics.service";
 import { filteredProjectIds, rangeOf, requireCan, type PychardScope } from "./scope";
+import { pychardTime } from "./time.service";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -52,6 +53,24 @@ export async function pychardReport(scope: PychardScope, q: z.output<typeof pych
       return { filename: `pychard-contributions_${stamp}.csv`, body: csv(
         ["Department", "Employee", "Email", "Open tasks", "Overdue now", "Completed in range", "Completed with a due date", "Completed on time"], rows,
       ) };
+    }
+    case "time": {
+      // One file, one section per grouping, so a spreadsheet can filter on the first column.
+      const t = await pychardTime(scope, { ...q, period: "range" });
+      const h = (s: number) => Math.round((s / 3600) * 100) / 100;
+      const rows: unknown[][] = [
+        ["Total", "All work", h(t.totalSeconds), t.people, ""],
+        ["Work type", "One-time tasks", h(t.byKind.oneTime), "", ""],
+        ["Work type", "Monthly recurring tasks", h(t.byKind.monthly), "", ""],
+        ["Work type", "Quick work", h(t.byKind.quick), "", ""],
+        ["Work type", "Tickets", h(t.byKind.tickets), "", ""],
+        ...t.byProject.map((p) => ["Project", `${p.code} · ${p.name}`, h(p.seconds), p.people, p.client ?? ""]),
+        ...t.byDepartment.map((d) => ["Department", d.name, h(d.seconds), d.people, ""]),
+        ...t.byClient.map((c) => ["Client", c.name, h(c.seconds), "", `${c.projects} project(s)`]),
+        ...t.byEmployee.map((e) => ["Employee", e.user.name, h(e.seconds), "", e.department ?? ""]),
+        ...(t.othersSeconds ? [["Employee", "Other people", h(t.othersSeconds), "", ""]] : []),
+      ];
+      return { filename: `pychard-time-spent_${stamp}.csv`, body: csv(["Grouping", "Name", "Hours", "People", "Detail"], rows) };
     }
     case "delayed": {
       const ids = await filteredProjectIds(scope, q);

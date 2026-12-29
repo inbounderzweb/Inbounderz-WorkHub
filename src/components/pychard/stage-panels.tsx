@@ -35,7 +35,7 @@ export function StageDetail({ projectId, stage, unstaged, onClose }: { projectId
             <ProgressBar p={stage.progress} />
             <dl className="grid grid-cols-4 gap-2 text-center">
               {([["Pending", stage.progress.pending], ["Active", stage.progress.inProgress], ["Done", stage.progress.completed], ["Blocked", stage.progress.blocked]] as const).map(([l, v]) => (
-                <div key={l} className="rounded-lg bg-white/[0.04] py-2"><dd className="py-num text-lg font-semibold">{v}</dd><dt className="text-[11px] text-muted-foreground">{l}</dt></div>
+                <div key={l} className="rounded-lg bg-foreground/[0.04] py-2"><dd className="py-num text-lg font-semibold">{v}</dd><dt className="text-[11px] text-muted-foreground">{l}</dt></div>
               ))}
             </dl>
             {stage.departments.length ? <p className="text-sm"><span className="text-muted-foreground">Departments: </span>{stage.departments.map((d) => d.name).join(", ")}</p> : null}
@@ -46,7 +46,7 @@ export function StageDetail({ projectId, stage, unstaged, onClose }: { projectId
           <ul className="mt-2 divide-y divide-border border-t border-border">
             {!data ? <li className="px-4 py-6 text-sm text-muted-foreground">Loading tasks…</li> : !data.length ? <li className="px-4 py-6 text-sm text-muted-foreground">No tasks.</li> : data.map((t) => (
               <li key={t.id}>
-                <Link href={`/tasks/${t.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-white/[0.04]">
+                <Link href={`/tasks/${t.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-foreground/[0.04]">
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2 text-sm"><span className="font-mono text-xs text-muted-foreground">{t.taskNumber}</span><span className="truncate">{t.title}</span></span>
                     <span className="mt-0.5 block truncate text-xs text-muted-foreground">
@@ -76,7 +76,7 @@ export function ImpactPanel({ projectId }: { projectId: string }) {
           {data.roots.map((r) => (
             <li key={r.task.id} className="space-y-2 px-5 py-4">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ color: r.reason === "BLOCKED" ? "var(--py-blocked)" : "var(--py-late)", background: "oklch(1 0 0 / 0.05)" }}>{r.reason === "BLOCKED" ? "Blocked" : `${r.daysLate} day(s) late`}</span>
+                <span className="rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ color: r.reason === "BLOCKED" ? "var(--py-blocked)" : "var(--py-late)", background: "color-mix(in oklch, var(--foreground) 6%, transparent)" }}>{r.reason === "BLOCKED" ? "Blocked" : `${r.daysLate} day(s) late`}</span>
                 <Link href={`/tasks/${r.task.id}`} className="text-sm font-medium hover:text-primary">{r.task.taskNumber} · {r.task.title}</Link>
                 {r.task.owner ? <span className="text-xs text-muted-foreground">{r.task.owner.name}</span> : null}
                 {r.threatensDeadline ? <span className="text-[11px] font-semibold" style={{ color: "var(--py-late)" }}>Estimated to push work past the project deadline</span> : null}
@@ -105,7 +105,7 @@ export function MilestonesPanel({ milestones }: { milestones: PychardWorkspaceDT
             return (
               <li key={m.id} className="grid grid-cols-[1fr_6rem] items-center gap-3 text-sm">
                 <span className="min-w-0"><span className="block truncate font-medium">{m.title}</span><span className="text-xs" style={{ color: late ? "var(--py-late)" : undefined }}>{m.status === "COMPLETED" ? "Completed" : late ? `Overdue · ${day(m.dueDate)}` : `Due ${day(m.dueDate)}`} · {m.completedTaskCount}/{m.taskCount} tasks</span></span>
-                <span className="h-1.5 overflow-hidden rounded-full bg-white/[0.07]"><span className="block h-full rounded-full" style={{ width: `${m.status === "COMPLETED" ? 100 : pct}%`, background: "var(--py-done)" }} /></span>
+                <span className="h-1.5 overflow-hidden rounded-full bg-foreground/[0.07]"><span className="block h-full rounded-full" style={{ width: `${m.status === "COMPLETED" ? 100 : pct}%`, background: "var(--py-done)" }} /></span>
               </li>
             );
           })}

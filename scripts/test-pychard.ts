@@ -45,9 +45,10 @@ async function main() {
     const { pychardActivity } = await import("@/services/pychard/activity.service");
     const { liveSignals } = await import("@/services/pychard/live.service");
     const { pychardReport, csvCell } = await import("@/services/pychard/reports.service");
+    const { pychardTime } = await import("@/services/pychard/time.service");
     const { progressFor } = await import("@/services/progress.service");
     const migration = await import("@/services/stage-migration");
-    const { pychardFilterSchema, pychardActivitySchema, pychardReportSchema } = await import("@/lib/validations/pychard");
+    const { pychardFilterSchema, pychardActivitySchema, pychardReportSchema, pychardTimeSchema } = await import("@/lib/validations/pychard");
     await connectDB();
     await getRoleByKey("SUPER_ADMIN");
     await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
@@ -338,6 +339,59 @@ async function main() {
       assert.equal(detail.stageName, null);
       const named = await tasks.getTask(await as(pm), homeId);
       assert.equal(named.stageName, "Build");
+    });
+
+    await check("time spent: totals by project, department, employee, client and work type; scoped and dated", async () => {
+      const { Ticket } = await import("@/models");
+      const now = Date.now();
+      const min = 60_000;
+      // Earlier checks left 1h (dev) + 30m (dev2) on "Home page", 5 hours ago. Add:
+      await Task.updateOne({ _id: homeId }, { $push: { timeLog: { user: dev, startedAt: new Date(now - 60 * 86400000), endedAt: new Date(now - 60 * 86400000 + 2 * 3600_000), seconds: 7200 } } });
+      await Task.create({ taskNumber: "MON-1", title: "Posters – December", project: shop._id, department: web._id, status: "IN_PROGRESS", createdBy: pm, recurringService: new mongoose.Types.ObjectId(), period: "2026-12",
+        timeLog: [{ user: dev, startedAt: new Date(now - 60 * min), endedAt: new Date(now - 50 * min), seconds: 600 }] });
+      await Task.updateOne({ _id: logoId }, { timer: { running: true, startedAt: new Date(now - 10 * min), by: designer, totalSeconds: 0 } });
+      await Ticket.create({ ticketNumber: "TKT-T1", title: "Banner fix", project: shop._id, targetDepartment: gfx._id, createdBy: pm, assignee: designer,
+        timeLog: [{ user: designer, startedAt: new Date(now - 30 * min), endedAt: new Date(now - 10 * min), seconds: 1200 }] });
+      await Task.create({ taskNumber: "SEC-1", title: "Secret work", project: secret._id, status: "IN_PROGRESS", createdBy: otherPm,
+        timeLog: [{ user: outsider, startedAt: new Date(now - 60 * min), endedAt: new Date(now - 10 * min), seconds: 9999 }] });
+      const T = (extra: Record<string, string> = {}) => pychardTimeSchema.parse(extra);
+      const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) <= 5, `${what}: ${actual} ≠ ${expected}`);
+
+      const t = await pychardTime(await scopeOf(pm), T());
+      near(t.totalSeconds, 3600 + 1800 + 600 + 1200 + 600, "total in the last 30 days, running timer included");
+      assert.equal(t.runningNow, 1);
+      near(t.byKind.oneTime, 3600 + 1800 + 600, "one-time tasks");
+      assert.equal(t.byKind.monthly, 600, "monthly recurring tasks");
+      assert.equal(t.byKind.tickets, 1200, "tickets");
+      assert.deepEqual(t.byProject.map((p) => p.code), ["PRJ-1"], "another manager's project never shows");
+      const dept = Object.fromEntries(t.byDepartment.map((d) => [d.name, d.seconds]));
+      assert.equal(dept["Web & Software Development"], 6000);
+      near(dept["Graphic Design"], 1800, "ticket time counts for its target department");
+      assert.deepEqual(t.byClient.map((c) => c.name), ["No client"]);
+      assert.equal(t.trend.unit, "day");
+      near(t.trend.points.reduce((a, p) => a + p.seconds, 0), t.totalSeconds, "trend adds up to the total");
+      if (t.seesEveryone) assert.equal(t.byEmployee.find((e) => e.user.name === "dev")!.seconds, 4200);
+
+      const all = await pychardTime(await scopeOf(pm), T({ period: "all" }));
+      near(all.totalSeconds, t.totalSeconds + 7200, "all time includes the old session");
+      assert.equal(all.trend.unit, "month");
+
+      const onlyDev = await pychardTime(await scopeOf(pm), T({ employee: dev }));
+      assert.equal(onlyDev.totalSeconds, 4200, "employee filter keeps only that person's sessions");
+
+      const head = await pychardTime(await scopeOf(webHead), T());
+      assert.deepEqual(head.byDepartment.map((d) => d.name), ["Web & Software Development"], "a head sees their own department's hours");
+      assert.equal(head.totalSeconds, 6000);
+
+      const self = await pychardTime(await scopeOf(dev2), T());
+      assert.equal(self.seesEveryone, false);
+      assert.deepEqual(self.byEmployee.map((e) => [e.user.name, e.seconds]), [["dev2", 1800]], "without the permission, only your own hours by name");
+      assert.equal(self.othersSeconds, self.totalSeconds - 1800);
+
+      const csvTime = await pychardReport(await scopeOf(pm), pychardReportSchema.parse({ type: "time" }));
+      assert.ok(csvTime.body.startsWith(`"Grouping","Name","Hours"`));
+      assert.ok(csvTime.body.includes(`"Department","Web & Software Development","1.67"`));
+      assert.ok(!csvTime.body.includes("Secret"));
     });
   } finally {
     await mongoose.disconnect();

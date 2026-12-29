@@ -7,6 +7,7 @@ import {
   TASK_PRIORITIES,
 } from "@/lib/constants";
 import { objectId, optionalDateString, optionalObjectId } from "./common";
+import { monthlyDeliverableSchema } from "./recurring";
 
 const ASSIGNABLE_PROJECT_ROLES = PROJECT_MEMBER_ROLES.filter((r) => r !== "MANAGER") as [
   "LEAD",
@@ -61,8 +62,22 @@ export const createProjectSchema = z
     members: z.array(projectMemberInputSchema).max(300).optional().default([]),
     /** An instruction for one department, delivered as a notification to its head and allocated people. */
     departmentMessages: z.array(z.object({ department: objectId, message: z.string().trim().max(1000, "Keep the message under 1000 characters") })).max(30).optional().default([]),
+    /** ONE_TIME: the usual tasks. MONTHLY: each deliverable below becomes a task every month. */
+    deliveryType: z.enum(["ONE_TIME", "MONTHLY"]).optional().default("ONE_TIME"),
+    monthlyDeliverables: z.array(monthlyDeliverableSchema).max(30, "Up to 30 monthly deliverables").optional().default([]),
   })
-  .refine(datesInOrder, datesMessage);
+  .refine(datesInOrder, datesMessage)
+  .superRefine((v, ctx) => {
+    if (v.deliveryType !== "MONTHLY") return;
+    if (!v.monthlyDeliverables.length) {
+      ctx.addIssue({ code: "custom", path: ["monthlyDeliverables"], message: "Add at least one monthly deliverable, or choose One-time" });
+    }
+    v.monthlyDeliverables.forEach((d, i) => {
+      if (!v.departments.includes(d.department)) {
+        ctx.addIssue({ code: "custom", path: ["monthlyDeliverables", i, "department"], message: "Pick one of the project's departments" });
+      }
+    });
+  });
 export type CreateProjectInput = z.input<typeof createProjectSchema>;
 
 export const updateProjectSchema = z.object(projectFields).partial().refine(datesInOrder, datesMessage);

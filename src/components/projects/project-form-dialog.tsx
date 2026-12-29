@@ -5,7 +5,7 @@ import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowRight, Check, Search, Sparkles, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Plus, Repeat, Search, Sparkles, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FormSurface, FormSurfaceContent, FormSurfaceDescription, FormSurfaceFooter, FormSurfaceHeader, FormSurfaceTitle, useFormDraft } from "@/components/shared/form-surface";
@@ -28,6 +28,8 @@ import { handleFormError } from "@/lib/form";
 import { hasPermission } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import type { ServiceTypeDTO } from "@/types/service-type";
+import type { MonthlyDeliverableInput } from "@/lib/validations/recurring";
+import { MAX_RECURRING_MONTHS, RECURRING_DURATION_PRESETS, addMonths, periodLabel, periodOf } from "@/lib/recurring";
 import type { ClientDepartmentsDTO, ClientDTO, EmployeeOptionDTO, Paginated, ProjectDetailDTO, ProjectDTO, RequirementDTO } from "@/types/dto";
 
 /** A client service and the departments that deliver it (Settings → Service types). */
@@ -60,7 +62,7 @@ function LoadMeter({ load }: { load: NonNullable<EmployeeOptionDTO["load"]> }) {
 
 type Member = { user: string; department: string; projectRole: "LEAD" | "MEMBER" | "REVIEWER" | "OBSERVER" };
 
-const STEPS = ["Details", "Departments & team", "Review"] as const;
+const STEPS = ["Details", "Departments & team", "Delivery", "Review"] as const;
 type FilledField = "name" | "description" | "notes" | "budget" | "manager" | "departments";
 
 function initialMembers(p?: ProjectDTO & Partial<Pick<ProjectDetailDTO, "members">>): Member[] {
@@ -86,7 +88,89 @@ function defaults(p?: ProjectDTO & Partial<Pick<ProjectDetailDTO, "notes" | "mem
     departments: p?.departments.map((d) => d.id) ?? [],
     members: initialMembers(p),
     departmentMessages: [],
+    deliveryType: "ONE_TIME",
+    monthlyDeliverables: [],
   };
+}
+
+const UNLIMITED = "__unlimited";
+const CUSTOM = "__custom";
+type DeliverableErrors = Partial<Record<"title" | "department" | "durationMonths" | "deliveryDay" | "owner", { message?: string }>>;
+
+/** One monthly deliverable: what, which department, for how long, due which day, and who does it. */
+function MonthlyDeliverableRow({
+  index, value, departments, members, startPeriod, errors, onChange, onRemove,
+}: {
+  index: number;
+  value: MonthlyDeliverableInput;
+  departments: { id: string; name: string; color: string }[];
+  members: Member[];
+  startPeriod: string;
+  errors?: DeliverableErrors;
+  onChange: (patch: Partial<MonthlyDeliverableInput>) => void;
+  onRemove: () => void;
+}) {
+  const months = typeof value.durationMonths === "number" ? value.durationMonths : value.durationMonths ? Number(value.durationMonths) : null;
+  const preset = months == null ? UNLIMITED : (RECURRING_DURATION_PRESETS as readonly number[]).includes(months) ? String(months) : CUSTOM;
+  const [custom, setCustom] = useState(preset === CUSTOM);
+  const { data: people, isLoading } = useEmployeeOptions({ department: value.department, status: "ACTIVE" }, !!value.department);
+  const allocated = new Set(members.filter((m) => m.department === value.department).map((m) => m.user));
+  const options = people
+    ?.map((p) => ({ ...p, subtitle: allocated.has(p.id) ? "Allocated to this project" : undefined }))
+    .sort((a, b) => Number(allocated.has(b.id)) - Number(allocated.has(a.id)));
+  const span = months ? `${periodLabel(startPeriod)} – ${periodLabel(addMonths(startPeriod, months - 1))}` : `From ${periodLabel(startPeriod)}, every month until the project closes`;
+  const id = `md-${index}`;
+
+  return (
+    <div className="space-y-3 rounded-lg border p-3">
+      <div className="flex items-start gap-2">
+        <FormRow label="Deliverable" htmlFor={`${id}-title`} required error={errors?.title?.message} className="flex-1">
+          <Input id={`${id}-title`} value={value.title ?? ""} onChange={(ev) => onChange({ title: ev.target.value })} placeholder="e.g. Poster design, Video, SEO report" />
+        </FormRow>
+        <Button type="button" variant="ghost" size="icon-sm" className="mt-6" aria-label={`Remove ${value.title || "deliverable"}`} onClick={onRemove}><Trash2 /></Button>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <FormRow label="Department" htmlFor={`${id}-dept`} required error={errors?.department?.message}>
+          <Select value={value.department || undefined} onValueChange={(v) => onChange({ department: v, owner: "" })}>
+            <SelectTrigger id={`${id}-dept`} className="w-full"><SelectValue placeholder="Who does it?" /></SelectTrigger>
+            <SelectContent>{departments.map((d) => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}</SelectContent>
+          </Select>
+        </FormRow>
+        <FormRow label="How many months?" htmlFor={`${id}-months`} error={errors?.durationMonths?.message} description={span}>
+          <div className="flex gap-2">
+            <Select
+              value={custom ? CUSTOM : preset}
+              onValueChange={(v) => {
+                setCustom(v === CUSTOM);
+                if (v === UNLIMITED) onChange({ durationMonths: null });
+                else if (v !== CUSTOM) onChange({ durationMonths: Number(v) });
+              }}
+            >
+              <SelectTrigger id={`${id}-months`} className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {RECURRING_DURATION_PRESETS.map((n) => <SelectItem key={n} value={String(n)}>{n} month{n === 1 ? "" : "s"}</SelectItem>)}
+                <SelectItem value={CUSTOM}>Custom…</SelectItem>
+                <SelectItem value={UNLIMITED}>Not fixed: until project closure</SelectItem>
+              </SelectContent>
+            </Select>
+            {custom ? (
+              <Input type="number" min={1} max={MAX_RECURRING_MONTHS} className="w-24" aria-label="Number of months" value={months ?? ""}
+                onChange={(ev) => onChange({ durationMonths: ev.target.value === "" ? null : Number(ev.target.value) })} placeholder="Months" />
+            ) : null}
+          </div>
+        </FormRow>
+        <FormRow label="Due every month on day" htmlFor={`${id}-day`} error={errors?.deliveryDay?.message} description="Last day in shorter months.">
+          <Input id={`${id}-day`} type="number" min={1} max={31} value={String(value.deliveryDay ?? 25)} onChange={(ev) => onChange({ deliveryDay: ev.target.value === "" ? undefined : Number(ev.target.value) })} />
+        </FormRow>
+        <FormRow label="Assigned employee" htmlFor={`${id}-owner`} error={errors?.owner?.message} description={value.department ? "Empty: the department head assigns each month." : "Choose a department first."}>
+          <EmployeePicker id={`${id}-owner`} options={options} loading={isLoading} value={value.owner || null} onChange={(v) => onChange({ owner: v ?? "" })} allowClear disabled={!value.department} placeholder="Select employee" />
+        </FormRow>
+        <FormRow label="Monthly requirement" htmlFor={`${id}-notes`} className="sm:col-span-2">
+          <Input id={`${id}-notes`} value={value.instructions ?? ""} onChange={(ev) => onChange({ instructions: ev.target.value })} placeholder="e.g. 12 posters per month, brand colours, client approval before posting" />
+        </FormRow>
+      </div>
+    </div>
+  );
 }
 
 /** Lists a department's active employees for allocation. */
@@ -323,6 +407,7 @@ function ProjectFormContents({
   }
 
   async function next() {
+    if (step === 2 && !(await trigger(["deliveryType", "monthlyDeliverables"]))) return;
     if (step === 0) {
       const fields = ["name", "client", "description", "startDate", "endDate", "priority", "status", "budget", "approvalMode", "manager"] as const;
       if (!(await trigger(fields))) return;
@@ -361,7 +446,9 @@ function ProjectFormContents({
       onOpenChange(false);
     } catch (err) {
       handleFormError(err, setError);
-      if (!isEdit && step !== 0 && Object.keys(form.formState.errors).some((k) => !["departments", "members"].includes(k))) setStep(0);
+      const errs = Object.keys(form.formState.errors);
+      if (!isEdit && errs.some((k) => k.startsWith("monthlyDeliverables"))) setStep(2);
+      else if (!isEdit && step !== 0 && errs.some((k) => !["departments", "members", "deliveryType"].includes(k))) setStep(0);
     }
   }
 
@@ -512,6 +599,76 @@ function ProjectFormContents({
     </div>
   );
 
+  const deliveryType = values.deliveryType ?? "ONE_TIME";
+  const deliverables = (values.monthlyDeliverables ?? []) as MonthlyDeliverableInput[];
+  const startPeriod = periodOf(values.startDate ? new Date(`${values.startDate}T00:00:00Z`) : new Date());
+  const projectDepts = activeDepts.filter((d) => selectedDepts.includes(d.id));
+  const setDeliverables = (next: MonthlyDeliverableInput[]) => setValue("monthlyDeliverables", next, { shouldValidate: formState.isSubmitted });
+  const addDeliverable = (title = "", department = projectDepts.length === 1 ? projectDepts[0].id : "") =>
+    setDeliverables([...deliverables, { title, department, durationMonths: null, deliveryDay: 25, owner: members.find((m) => m.department === department)?.user ?? "", instructions: "" }]);
+  const deliverableErrors = e.monthlyDeliverables as unknown as (DeliverableErrors | undefined)[] & { message?: string; root?: { message?: string } } | undefined;
+  const suggestions = needs
+    .map((n) => ({ label: n.label, department: n.departments.find((d) => selectedDepts.includes(d.id))?.id ?? "" }))
+    .filter((n) => !deliverables.some((d) => d.title === n.label));
+
+  const delivery = (
+    <div className="space-y-4">
+      <div>
+        <p className="mb-2 text-sm font-medium">How does the client need this project delivered?</p>
+        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Delivery">
+          {([
+            ["ONE_TIME", "One-time", "Delivered once. Tasks work exactly as they do today."],
+            ["MONTHLY", "Monthly", "Recurring work, e.g. posters or videos every month. Each month becomes its own task."],
+          ] as const).map(([v, label, hint]) => (
+            <button key={v} type="button" role="radio" aria-checked={deliveryType === v}
+              onClick={() => {
+                setValue("deliveryType", v);
+                // One-time keeps no monthly rows: hidden, half-filled rows must not block saving.
+                if (v === "ONE_TIME") setValue("monthlyDeliverables", []);
+                else if (!deliverables.length) addDeliverable();
+              }}
+              className={cn("rounded-lg border p-3 text-left transition hover:bg-muted/50", deliveryType === v && "border-primary bg-accent/50 ring-2 ring-primary/20")}>
+              <span className="flex items-center gap-1.5 text-sm font-medium">{v === "MONTHLY" ? <Repeat className="size-3.5" /> : null}{label}</span>
+              <span className="block text-xs text-muted-foreground">{hint}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {deliveryType === "MONTHLY" ? (
+        <div className="space-y-3">
+          <p className="text-xs text-muted-foreground">
+            Add each deliverable the client needs every month. Months start in <strong className="font-medium text-foreground">{periodLabel(startPeriod)}</strong> (the project start date).
+            If no duration is chosen it runs every month until the project is closed.
+          </p>
+          {suggestions.length ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-muted-foreground">From the client&apos;s services:</span>
+              {suggestions.map((n) => (
+                <Button key={n.label} type="button" size="sm" variant="outline" className="h-7" onClick={() => addDeliverable(n.label, n.department)}><Plus /> {n.label}</Button>
+              ))}
+            </div>
+          ) : null}
+          {deliverables.map((d, i) => (
+            <MonthlyDeliverableRow
+              key={i}
+              index={i}
+              value={d}
+              departments={projectDepts}
+              members={members}
+              startPeriod={startPeriod}
+              errors={deliverableErrors?.[i]}
+              onChange={(patch) => setDeliverables(deliverables.map((x, j) => (j === i ? { ...x, ...patch } : x)))}
+              onRemove={() => setDeliverables(deliverables.filter((_, j) => j !== i))}
+            />
+          ))}
+          <Button type="button" variant="outline" size="sm" onClick={() => addDeliverable()}><Plus /> Add monthly deliverable</Button>
+          {deliverableErrors?.message ?? deliverableErrors?.root?.message ? <p className="text-xs text-destructive">{deliverableErrors?.message ?? deliverableErrors?.root?.message}</p> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+
   const review = (
     <div className="space-y-4 text-sm">
       <dl className="grid gap-x-6 gap-y-3 rounded-lg border p-4 sm:grid-cols-2">
@@ -521,7 +678,23 @@ function ProjectFormContents({
         <div><dt className="text-xs text-muted-foreground">Dates</dt><dd>{values.startDate || "—"} → {values.endDate || "—"}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Priority / status</dt><dd>{humanize(values.priority ?? "MEDIUM")} · {projectStatusLabel(values.status ?? "PLANNING")}</dd></div>
         <div><dt className="text-xs text-muted-foreground">Task approval</dt><dd>{APPROVAL_MODE_LABELS[values.approvalMode ?? "DEPARTMENT"]}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">Delivery</dt><dd>{deliveryType === "MONTHLY" ? `Monthly · ${deliverables.length} deliverable(s)` : "One-time"}</dd></div>
       </dl>
+      {deliveryType === "MONTHLY" && deliverables.length ? (
+        <ul className="space-y-1.5 rounded-lg border p-3">
+          {deliverables.map((d, i) => {
+            const m = d.durationMonths ? Number(d.durationMonths) : null;
+            return (
+              <li key={i} className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-medium"><Repeat className="size-3.5 text-sky-600" />{d.title}</span>
+                <span className="text-muted-foreground">
+                  {projectDepts.find((x) => x.id === d.department)?.name ?? "—"} · {m ? `${m} month${m === 1 ? "" : "s"} (${periodLabel(startPeriod)} – ${periodLabel(addMonths(startPeriod, m - 1))})` : "every month until closure"} · due day {String(d.deliveryDay ?? 25)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
       <div className="space-y-2">
         {activeDepts.filter((d) => selectedDepts.includes(d.id)).map((d) => (
           <div key={d.id} className="flex items-center justify-between rounded-lg border px-3 py-2">
@@ -530,7 +703,7 @@ function ProjectFormContents({
           </div>
         ))}
       </div>
-      <p className="text-xs text-muted-foreground">The project manager is added to the team automatically. <strong className="font-medium text-foreground">Each allocated person gets their own task in My Tasks</strong> when you save; a department with nobody allocated sends its task to its Department Head. The department message becomes the task&apos;s instructions. People allocated later from the Team tab get theirs too.</p>
+      <p className="text-xs text-muted-foreground">The project manager is added to the team automatically. {deliveryType === "MONTHLY" ? <><strong className="font-medium text-foreground">Each monthly deliverable gets one task per month</strong> (a fixed duration creates all its months now; an open-ended one adds each new month as it comes). Departments without a monthly deliverable get the usual task. </> : null}<strong className="font-medium text-foreground">Each allocated person gets their own task in My Tasks</strong> when you save; a department with nobody allocated sends its task to its Department Head. The department message becomes the task&apos;s instructions. People allocated later from the Team tab get theirs too.</p>
     </div>
   );
 
@@ -565,7 +738,7 @@ function ProjectFormContents({
                 {team}
               </div>
             </div>
-          ) : step === 0 ? details : step === 1 ? team : review}
+          ) : step === 0 ? details : step === 1 ? team : step === 2 ? delivery : review}
         </form>
         <FormSurfaceFooter>
           {!isEdit && step > 0 ? (
@@ -577,7 +750,7 @@ function ProjectFormContents({
           )}
           {/* Distinct keys: React must not reuse the "Next" <button> as the submit button,
               or the click that advances to the last step would also submit the form. */}
-          {!isEdit && step < 2 ? (
+          {!isEdit && step < STEPS.length - 1 ? (
             <Button key="next" type="button" onClick={next}>Next <ArrowRight /></Button>
           ) : (
             <Button key="submit" type="submit" form="project-form" disabled={formState.isSubmitting}>

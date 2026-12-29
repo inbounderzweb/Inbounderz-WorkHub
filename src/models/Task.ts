@@ -43,6 +43,18 @@ const TaskSchema = new Schema(
     /** Set for subtasks. */
     parentTask: { type: Schema.Types.ObjectId, ref: "Task", default: null },
     milestone: { type: Schema.Types.ObjectId, ref: "Milestone", default: null },
+    /**
+     * Monthly recurring work: the service this task is one month of, and that month ("yyyy-MM").
+     * Both unset = a one-time task (every task created before recurring services existed).
+     */
+    recurringService: { type: Schema.Types.ObjectId, ref: "RecurringService", default: undefined },
+    period: { type: String, default: undefined },
+    /**
+     * Quick work: a small one-off job raised from the Quick work form, with the service it is for (a built-in
+     * code such as VIDEO, or CUSTOM:<name>). Both unset on every other task.
+     */
+    quickWork: { type: Boolean, default: undefined },
+    serviceType: { type: String, trim: true, maxlength: 120, default: undefined },
     department: { type: Schema.Types.ObjectId, ref: "Department", default: null },
     /** Workflow stage key (see lib/stages.ts and Project.stages). Null = unstaged; older tasks have none. */
     stage: { type: String, trim: true, maxlength: 40, default: null },
@@ -120,6 +132,12 @@ TaskSchema.index({ taskNumber: 1 }, { unique: true });
 TaskSchema.index({ dependencies: 1 });
 TaskSchema.index({ "timer.by": 1, "timer.running": 1 });
 TaskSchema.index({ milestone: 1 });
+// One task per recurring service per month: the database refuses a duplicate even when two sweeps race.
+TaskSchema.index(
+  { recurringService: 1, period: 1 },
+  { unique: true, partialFilterExpression: { recurringService: { $type: "objectId" } } }
+);
+TaskSchema.index({ period: 1, status: 1 });
 TaskSchema.index({ project: 1, stage: 1, status: 1 });
 // Live-update polling: "what changed in these projects since …".
 TaskSchema.index({ project: 1, updatedAt: -1 });

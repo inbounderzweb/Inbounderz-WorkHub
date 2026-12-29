@@ -80,7 +80,7 @@ export function FilterBar({ options, show = FILTER_KEYS }: { options?: { project
         </Field>
       ) : null}
       {active ? (
-        <button type="button" onClick={() => set(Object.fromEntries(FILTER_KEYS.map((k) => [k, ""])))} className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground hover:bg-white/5 hover:text-foreground">
+        <button type="button" onClick={() => set(Object.fromEntries(FILTER_KEYS.map((k) => [k, ""])))} className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground hover:bg-foreground/5 hover:text-foreground">
           <FilterX className="size-4" /> Clear
         </button>
       ) : null}

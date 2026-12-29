@@ -14,12 +14,14 @@ import {
   REVIEW_OVERDUE_HOURS,
   TASK_PRIORITIES,
   humanize,
+  serviceLabel,
   type ApprovalMode,
   type TaskPriority,
   type TaskStatus,
   type WorkApprovalStatus,
 } from "@/lib/constants";
 import { allowedTransitions, reviewAvailable, type WorkflowContext } from "@/lib/task-workflow";
+import { periodLabel } from "@/lib/recurring";
 import type {
   assignTaskSchema,
   createTaskSchema,
@@ -184,7 +186,7 @@ async function assertProjectMember(projectId: Types.ObjectId, userId: string, de
  * Owner rule: an active person who is on the project under this department, or who belongs to the
  * department (or heads it). People not yet on the project are allocated to it automatically.
  */
-async function resolveOwner(projectId: Types.ObjectId, userId: string, department: string, actorId: string) {
+export async function resolveOwner(projectId: Types.ObjectId, userId: string, department: string, actorId: string) {
   const [user, dept, membership] = await Promise.all([
     User.findById(userId).select("name status department").lean(),
     Department.findById(department).select("head").lean(),
@@ -299,6 +301,8 @@ function toListItem(t: any, ctx: AccessContext, extras: { subtasks: Map<string, 
   const checklist = t.checklist ?? [];
   return {
     workApprovalStatus: (t.workApproval?.status ?? "NOT_REQUIRED") as WorkApprovalStatus,
+    recurring: t.recurringService && t.period ? { serviceId: s(t.recurringService), period: t.period, label: periodLabel(t.period) } : null,
+    quickWork: t.quickWork ? { service: t.serviceType ? serviceLabel(t.serviceType) : null } : null,
     id: t._id.toString(),
     taskNumber: t.taskNumber,
     stage: t.stage ?? null,
@@ -442,6 +446,8 @@ export async function listTaskReviews(user: CurrentUser, query: ReviewQueueQuery
 
 export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Paginated<TaskListItemDTO>> {
   void sweepTaskDeadlines();
+  // Tops up monthly recurring services (imported lazily: that service builds on this one).
+  void import("./recurring-service.service").then((m) => m.sweepRecurringServices()).catch((err) => console.error("[recurring] sweep failed", err));
   if (!hasPermission(user, "task:read")) throw forbidden();
   const ctx = await accessContext(user);
   const self = oid(user.id);
@@ -465,6 +471,18 @@ export async function listTasks(user: CurrentUser, query: ListQuery): Promise<Pa
   if (query.due === "today") and.push({ dueDate: utcDayRange(now) });
   if (query.due === "week") and.push({ dueDate: utcDayRange(now, 8) });
   if (query.due === "none") and.push({ dueDate: null });
+  // Upcoming: open work whose start date hasn't come yet (e.g. next month's recurring task).
+  if (query.due === "upcoming") and.push({ startDate: { $gt: now }, status: { $nin: CLOSED_TASK_STATUSES } });
+  if (query.kind === "recurring") and.push({ recurringService: { $type: "objectId" } });
+  if (query.kind === "one-time") and.push({ recurringService: { $not: { $type: "objectId" } }, quickWork: { $ne: true } });
+  if (query.kind === "quick") and.push({ quickWork: true });
+  if (/^[a-f\d]{24}$/i.test(query.recurringService)) and.push({ recurringService: oid(query.recurringService) });
+  if (query.period.length === 7) and.push({ period: query.period });
+  else if (query.period.length === 4) and.push({ period: { $regex: `^${query.period}-` } });
+  if (/^[a-f\d]{24}$/i.test(query.client)) {
+    const ids = await Project.find({ clientRef: oid(query.client) }).distinct("_id");
+    and.push({ project: { $in: ids } });
+  }
   if (query.from || query.to) {
     const range: Filter = {};
     if (query.from) range.$gte = toDate(query.from);

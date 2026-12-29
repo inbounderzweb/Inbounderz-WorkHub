@@ -37,6 +37,9 @@
     "test:content-calendar": "tsx scripts/test-content-calendar.ts",
     "test:access-requests": "tsx scripts/test-access-requests.ts",
     "test:project-tasks": "tsx scripts/test-project-tasks.ts",
+    "test:recurring-rules": "tsx scripts/test-recurring-rules.ts",
+    "test:recurring-services": "tsx scripts/test-recurring-services.ts",
+    "test:quick-work": "tsx scripts/test-quick-work.ts",
     "test:onboarding-transactions": "tsx scripts/test-onboarding-transactions.ts",
     "test:client-migration": "node scripts/test-client-migration.mjs",
     "test:onboarding-ui": "node scripts/test-onboarding-ui.mjs"

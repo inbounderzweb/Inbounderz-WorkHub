@@ -1,4 +1,5 @@
 import type { ModuleKey } from "@/lib/modules";
+import type { MonthState, RecurringDurationType, RecurringProgress, RecurringStatus } from "@/lib/recurring";
 import type {
   ApprovalMode,
   DeliverableStatus,
@@ -271,6 +272,8 @@ export type ProjectOptionDTO = {
   canRequestTasks: boolean;
   /** Project managers may add another active department while creating work. */
   canAddDepartments: boolean;
+  /** The linked client record, when there is one (for client filters). */
+  clientRef?: { id: string; name: string } | null;
 };
 
 export type TeamMemberOptionDTO = {
@@ -285,6 +288,10 @@ export type TeamMemberOptionDTO = {
 
 export type TaskListItemDTO = {
   workApprovalStatus: import("@/lib/constants").WorkApprovalStatus;
+  /** Set when this task is one month of a recurring service; null for one-time tasks. */
+  recurring: { serviceId: string; period: string; label: string } | null;
+  /** Set on tasks raised from the Quick work form, with the service's name. */
+  quickWork: { service: string | null } | null;
   id: string;
   taskNumber: string;
   /** Workflow stage key (Pychard 3D); null when unstaged. */
@@ -1010,3 +1017,50 @@ export type UserAccessDetailDTO = Omit<UserAccessRowDTO, "customCount"> & {
   modules: string[] | null;
   permissions: UserPermissionDTO[];
 };
+
+/* ------------------------------------------------------------------ */
+/* Recurring services (monthly deliverables)                           */
+/* ------------------------------------------------------------------ */
+
+export type RecurringMonthDTO = {
+  period: string;
+  label: string;
+  /** 1-based month number within the service. */
+  index: number;
+  taskId: string;
+  taskNumber: string;
+  status: TaskStatus;
+  state: MonthState;
+  owner: UserRef | null;
+  startDate: string | null;
+  dueDate: string | null;
+  submittedAt: string | null;
+  approvedAt: string | null;
+  completedAt: string | null;
+};
+
+export type RecurringServiceDTO = {
+  id: string;
+  project: { id: string; name: string; code: string };
+  title: string;
+  department: DepartmentRef | null;
+  owner: UserRef | null;
+  backupOwner: UserRef | null;
+  durationType: RecurringDurationType;
+  durationMonths: number | null;
+  startPeriod: string;
+  /** Last month, or null when unlimited. */
+  endPeriod: string | null;
+  deliveryDay: number;
+  priority: TaskPriority;
+  status: RecurringStatus;
+  instructions: string;
+  checklist: string[];
+  progress: RecurringProgress;
+  endedAt: string | null;
+  endReason: string;
+  createdAt: string;
+  can: { manage: boolean };
+};
+
+export type RecurringServiceDetailDTO = RecurringServiceDTO & { months: RecurringMonthDTO[] };

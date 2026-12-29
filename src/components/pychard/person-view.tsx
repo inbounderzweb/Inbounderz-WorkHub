@@ -11,6 +11,7 @@ import type { PychardContributionDTO } from "@/types/pychard";
 import { CHART_TOOLTIP } from "./department-view";
 import { FilterBar, keepRange, usePychardFilters } from "./filters";
 import { Empty, ErrorBox, Glass, PanelHead, Skeleton } from "./ui";
+import { ThemeToggle } from "./theme";
 
 /** One figure with the plain-language rule behind it. */
 function Metric({ label, value, rule, tone }: { label: string; value: React.ReactNode; rule: string; tone?: string }) {
@@ -36,7 +37,10 @@ export function PychardPersonView({ id }: { id: string }) {
 
   return (
     <div className="space-y-6">
-      <Link href={data.person.department ? `/pychard/departments/${data.person.department.id}${keepRange(filters)}` : "/pychard"} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> {data.person.department?.name ?? "Pychard overview"}</Link>
+      <div className="flex items-center justify-between gap-3">
+        <Link href={data.person.department ? `/pychard/departments/${data.person.department.id}${keepRange(filters)}` : "/pychard"} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> {data.person.department?.name ?? "Pychard overview"}</Link>
+        <ThemeToggle />
+      </div>
       <header>
         <p className="py-eyebrow">Contribution</p>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">{data.person.name}</h1>
@@ -72,12 +76,12 @@ export function PychardPersonView({ id }: { id: string }) {
         <Glass className="xl:col-span-2">
           <PanelHead eyebrow="Timeline" title="Contribution per week" description="Completed tasks (bars) and their tracked hours (line), per ISO week." />
           {!data.weekly.length ? <Empty title="Nothing completed in this range" /> : (
-            <div className="h-64 p-4">
+            <div className="h-64 p-4 text-muted-foreground">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={data.weekly}>
-                  <XAxis dataKey="week" stroke="rgba(255,255,255,0.4)" fontSize={11} tickLine={false} axisLine={false} />
-                  <YAxis yAxisId="n" allowDecimals={false} stroke="rgba(255,255,255,0.4)" fontSize={11} tickLine={false} axisLine={false} width={28} />
-                  <YAxis yAxisId="h" orientation="right" stroke="rgba(255,255,255,0.4)" fontSize={11} tickLine={false} axisLine={false} width={34} />
+                  <XAxis dataKey="week" stroke="currentColor" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis yAxisId="n" allowDecimals={false} stroke="currentColor" fontSize={11} tickLine={false} axisLine={false} width={28} />
+                  <YAxis yAxisId="h" orientation="right" stroke="currentColor" fontSize={11} tickLine={false} axisLine={false} width={34} />
                   <Tooltip {...CHART_TOOLTIP} />
                   <Bar yAxisId="n" dataKey="completed" name="Completed" fill="#a78bfa" radius={[6, 6, 0, 0]} />
                   <Line yAxisId="h" dataKey="hours" name="Hours" stroke="#34d399" strokeWidth={2} dot={false} />
@@ -90,7 +94,7 @@ export function PychardPersonView({ id }: { id: string }) {
           <PanelHead eyebrow="Assigned" title="Projects" />
           {!data.projects.length ? <Empty title="No project tasks" /> : (
             <ul className="divide-y divide-border">{data.projects.map((p) => (
-              <li key={p.id}><Link href={`/pychard/projects/${p.id}`} className="flex items-center justify-between gap-3 px-5 py-2.5 text-sm hover:bg-white/[0.03]"><span className="truncate">{p.name}</span><span className="shrink-0 text-xs text-muted-foreground">{p.open} open · {p.completed} done</span></Link></li>
+              <li key={p.id}><Link href={`/pychard/projects/${p.id}`} className="flex items-center justify-between gap-3 px-5 py-2.5 text-sm hover:bg-foreground/[0.03]"><span className="truncate">{p.name}</span><span className="shrink-0 text-xs text-muted-foreground">{p.open} open · {p.completed} done</span></Link></li>
             ))}</ul>
           )}
         </Glass>

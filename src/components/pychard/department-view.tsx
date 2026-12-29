@@ -10,8 +10,10 @@ import { ExportMenu } from "./dashboard";
 import { FilterBar, keepRange, usePychardFilters } from "./filters";
 import { LiveBadge, usePychardLive } from "./use-live";
 import { Empty, ErrorBox, Glass, Kpi, PanelHead, ProgressBar, Ring, shortDay, Skeleton } from "./ui";
+import { ThemeToggle } from "./theme";
 
-export const CHART_TOOLTIP = { contentStyle: { background: "#151a33", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 10, fontSize: 12 }, cursor: { fill: "rgba(255,255,255,0.04)" } };
+/** Follows the Pychard light/dark theme: CSS variables in the inline style, currentColor for SVG attributes. */
+export const CHART_TOOLTIP = { contentStyle: { background: "var(--popover)", color: "var(--popover-foreground)", border: "1px solid var(--border)", borderRadius: 10, fontSize: 12 }, cursor: { fill: "currentColor", fillOpacity: 0.05 } };
 
 export function PychardDepartmentView({ id }: { id: string }) {
   const { filters, query } = usePychardFilters();
@@ -31,7 +33,7 @@ export function PychardDepartmentView({ id }: { id: string }) {
           <h1 className="mt-1 flex items-center gap-3 text-3xl font-semibold tracking-tight"><span className="size-3 rounded-full" style={{ background: d.color }} />{d.name}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{d.head ? `Head: ${d.head.name} · ` : ""}Work in projects you can see. Date figures cover {data.range.from} to {data.range.to}.</p>
         </div>
-        <div className="flex items-center gap-2"><LiveBadge state={live} /><ExportMenu can={data.can} filters={{ ...filters, department: id }} /></div>
+        <div className="flex items-center gap-2"><LiveBadge state={live} /><ThemeToggle /><ExportMenu can={data.can} filters={{ ...filters, department: id }} /></div>
       </header>
       <Glass as="div" className="px-5 py-4"><FilterBar show={["from", "to", "status"]} /></Glass>
 
@@ -47,11 +49,11 @@ export function PychardDepartmentView({ id }: { id: string }) {
         <Glass className="xl:col-span-2">
           <PanelHead eyebrow="Contribution history" title="Completed per week" description="Tasks of this department completed in each ISO week of the range." />
           {!data.weekly.length ? <Empty title="Nothing completed in this range" /> : (
-            <div className="h-64 p-4">
+            <div className="h-64 p-4 text-muted-foreground">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={data.weekly}>
-                  <XAxis dataKey="week" stroke="rgba(255,255,255,0.4)" fontSize={11} tickLine={false} axisLine={false} />
-                  <YAxis allowDecimals={false} stroke="rgba(255,255,255,0.4)" fontSize={11} tickLine={false} axisLine={false} width={28} />
+                  <XAxis dataKey="week" stroke="currentColor" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis allowDecimals={false} stroke="currentColor" fontSize={11} tickLine={false} axisLine={false} width={28} />
                   <Tooltip {...CHART_TOOLTIP} />
                   <Bar dataKey="completed" name="Completed" fill={d.color} radius={[6, 6, 0, 0]} />
                 </BarChart>
@@ -63,7 +65,7 @@ export function PychardDepartmentView({ id }: { id: string }) {
           <PanelHead eyebrow="Next 14 days" title="Upcoming deadlines" />
           {!data.deadlines.length ? <Empty title="Nothing due soon" /> : (
             <ul className="divide-y divide-border">{data.deadlines.map((x) => (
-              <li key={x.id}><Link href={`/tasks/${x.id}`} className="flex items-center gap-3 px-5 py-2.5 text-sm hover:bg-white/[0.03]"><span className="min-w-0 flex-1 truncate">{x.title}<span className="block text-xs text-muted-foreground">{x.owner?.name ?? "Unassigned"}</span></span><span className="text-xs text-muted-foreground">{shortDay(x.due)}</span></Link></li>
+              <li key={x.id}><Link href={`/tasks/${x.id}`} className="flex items-center gap-3 px-5 py-2.5 text-sm hover:bg-foreground/[0.03]"><span className="min-w-0 flex-1 truncate">{x.title}<span className="block text-xs text-muted-foreground">{x.owner?.name ?? "Unassigned"}</span></span><span className="text-xs text-muted-foreground">{shortDay(x.due)}</span></Link></li>
             ))}</ul>
           )}
         </Glass>
@@ -74,7 +76,7 @@ export function PychardDepartmentView({ id }: { id: string }) {
           <PanelHead eyebrow="Workflow" title="By project" />
           {!data.byProject.length ? <Empty title="No project work" /> : (
             <ul className="divide-y divide-border">{data.byProject.map((p) => (
-              <li key={p.id}><Link href={`/pychard/projects/${p.id}`} className="grid grid-cols-[minmax(0,1fr)_9rem] items-center gap-4 px-5 py-3 hover:bg-white/[0.03]"><span className="truncate text-sm">{p.name}<span className="ml-2 text-xs text-muted-foreground">{p.code}</span></span><span className="space-y-1"><ProgressBar p={p.progress} /><span className="block text-[11px] text-muted-foreground">{p.progress.completed}/{p.progress.total - p.progress.cancelled} · {p.progress.percent}%</span></span></Link></li>
+              <li key={p.id}><Link href={`/pychard/projects/${p.id}`} className="grid grid-cols-[minmax(0,1fr)_9rem] items-center gap-4 px-5 py-3 hover:bg-foreground/[0.03]"><span className="truncate text-sm">{p.name}<span className="ml-2 text-xs text-muted-foreground">{p.code}</span></span><span className="space-y-1"><ProgressBar p={p.progress} /><span className="block text-[11px] text-muted-foreground">{p.progress.completed}/{p.progress.total - p.progress.cancelled} · {p.progress.percent}%</span></span></Link></li>
             ))}</ul>
           )}
         </Glass>
@@ -85,7 +87,7 @@ export function PychardDepartmentView({ id }: { id: string }) {
               <table className="w-full text-sm">
                 <thead><tr className="text-left text-[11px] text-muted-foreground"><th className="px-5 py-2 font-medium">Employee</th><th className="px-2 py-2 text-right font-medium">Open</th><th className="px-2 py-2 text-right font-medium">Overdue</th><th className="px-2 py-2 text-right font-medium">Done</th><th className="px-5 py-2 text-right font-medium">On time</th></tr></thead>
                 <tbody className="divide-y divide-border">{data.people.map((p) => (
-                  <tr key={p.user.id} className="hover:bg-white/[0.03]">
+                  <tr key={p.user.id} className="hover:bg-foreground/[0.03]">
                     <td className="px-5 py-2.5"><Link href={`/pychard/people/${p.user.id}${keepRange(filters)}`} className="hover:text-primary">{p.user.name}</Link><span className="block text-xs text-muted-foreground">{p.user.designation}</span></td>
                     <td className="py-num px-2 text-right">{p.open}</td>
                     <td className="py-num px-2 text-right" style={{ color: p.overdue ? "var(--py-late)" : undefined }}>{p.overdue}</td>

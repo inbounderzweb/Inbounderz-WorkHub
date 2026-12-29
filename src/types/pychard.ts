@@ -285,3 +285,25 @@ export type PychardContributionDTO = {
 };
 
 export type LiveSignal = { projects: string[]; workload: boolean; at: string };
+
+/** Time spent (timer sessions + hand-typed entries on tasks and tickets), in seconds. */
+export type PychardTimeDTO = {
+  range: { from: string; to: string };
+  /** "range" = sessions that started in the date range; "all" = every session ever. */
+  period: "range" | "all";
+  totalSeconds: number;
+  /** Timed sessions counted (a running timer counts as one). */
+  entries: number;
+  people: number;
+  /** Timers running now; their time so far is included. */
+  runningNow: number;
+  byKind: { oneTime: number; monthly: number; quick: number; tickets: number };
+  byProject: { id: string; code: string; name: string; client: string | null; seconds: number; people: number; items: number }[];
+  byDepartment: { id: string | null; name: string; color: string; seconds: number; people: number }[];
+  /** Everyone with the contributions permission; otherwise only the viewer (the rest is in `othersSeconds`). */
+  byEmployee: { user: UserRef; department: string | null; seconds: number; projects: number }[];
+  othersSeconds: number;
+  seesEveryone: boolean;
+  byClient: { id: string | null; name: string; seconds: number; projects: number }[];
+  trend: { unit: "day" | "week" | "month"; points: { bucket: string; seconds: number }[] };
+};

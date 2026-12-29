@@ -14,6 +14,7 @@ import { ImpactPanel, MilestonesPanel, StageDetail, StageSettingsDialog } from "
 import { StageRail } from "./stage-rail";
 import { LiveBadge, usePychardLive } from "./use-live";
 import { day, ErrorBox, Glass, HealthBadge, ProgressBar, Ring, Skeleton, STAGE_COLOR, StageBadge } from "./ui";
+import { ThemeToggle } from "./theme";
 
 // The canvas renderer loads only here, only in the browser, only when the 3D view is shown.
 const WorkflowScene = dynamic(() => import("./scene/workflow-scene"), {
@@ -214,7 +215,10 @@ export function PychardWorkspace({ id }: { id: string }) {
 
   return (
     <div className="space-y-6">
-      <Link href="/pychard" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Pychard overview</Link>
+      <div className="flex items-center justify-between gap-3">
+        <Link href="/pychard" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Pychard overview</Link>
+        <ThemeToggle />
+      </div>
 
       <Glass as="div" className="flex flex-col gap-5 p-6 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0 space-y-2">
@@ -242,7 +246,7 @@ export function PychardWorkspace({ id }: { id: string }) {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         {/* The visual stays in view while the chapters scroll past. */}
         <div className="lg:sticky lg:top-20 lg:self-start">
-          <div ref={stageBox} onPointerLeave={() => card.hover(null)} className={cn("py-glass relative overflow-hidden rounded-2xl bg-[#0b0d24]", fs.covering ? "fixed inset-0 z-[70] h-dvh w-screen rounded-none" : fullscreen ? "h-dvh w-screen rounded-none" : "h-[64vh] min-h-[420px]")} role="region" aria-label={`Workflow of ${p.name}`}>
+          <div ref={stageBox} onPointerLeave={() => card.hover(null)} className={cn("dark py-dark-island py-glass relative overflow-hidden rounded-2xl bg-[#0b0d24]", fs.covering ? "fixed inset-0 z-[70] h-dvh w-screen rounded-none" : fullscreen ? "h-dvh w-screen rounded-none" : "h-[64vh] min-h-[420px]")} role="region" aria-label={`Workflow of ${p.name}`}>
             {mode === "3d" ? (
               <WorkflowScene
                 health={p.health} percent={p.progress.percent} stages={stages} departments={data.departments}
@@ -289,7 +293,7 @@ export function PychardWorkspace({ id }: { id: string }) {
           </div>
           {!allowed3D ? <p className="mt-2 text-xs text-muted-foreground">{!data.can.view3d ? "The 3D view isn't part of your access; this is the 2D view." : "This device can't show the 3D view; this is the 2D view."}</p> : null}
           {data.unstaged.total ? (
-            <button type="button" onClick={() => setUnstagedOpen(true)} className="mt-3 flex w-full items-center gap-3 rounded-xl border border-dashed border-border px-4 py-2.5 text-left text-sm hover:bg-white/[0.03]">
+            <button type="button" onClick={() => setUnstagedOpen(true)} className="mt-3 flex w-full items-center gap-3 rounded-xl border border-dashed border-border px-4 py-2.5 text-left text-sm hover:bg-foreground/[0.03]">
               <span className="flex-1"><span className="font-medium">{data.unstaged.total} task(s) without a stage</span><span className="block text-xs text-muted-foreground">Counted in project progress. Open to see them.</span></span>
               <span className="w-24"><ProgressBar p={data.unstaged} /></span>
             </button>

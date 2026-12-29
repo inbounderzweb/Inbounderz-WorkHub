@@ -135,6 +135,8 @@ export function TaskDetail({ id }: { id: string }) {
               <span className="font-mono">{t.taskNumber}</span>
               {t.project ? <Link href={`/projects/${t.project.id}`} className="hover:text-primary">· {t.project.name}</Link> : null}
               {t.parentTask ? <Link href={`/tasks/${t.parentTask.id}`} className="hover:text-primary">· ↳ {t.parentTask.taskNumber}</Link> : null}
+              {t.quickWork ? <span className="font-medium text-amber-700">· Quick work{t.quickWork.service ? ` · ${t.quickWork.service}` : ""}</span> : null}
+              {t.recurring && t.project ? <Link href={`/projects/${t.project.id}?tab=recurring`} className="font-medium text-sky-700 hover:text-primary" title="See every month of this service">· Monthly · {t.recurring.label}</Link> : null}
             </div>
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t.title}</h1>
             <div className="flex flex-wrap items-center gap-2">

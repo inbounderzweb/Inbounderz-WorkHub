@@ -112,7 +112,13 @@ export const taskListQuerySchema = z.object({
   owner: z.string().optional().default(""),
   status: csvStatuses,
   priority: z.union([z.literal(""), z.enum(TASK_PRIORITIES)]).optional().default(""),
-  due: z.enum(["", "overdue", "today", "week", "none"]).optional().default(""),
+  due: z.enum(["", "overdue", "today", "week", "none", "upcoming"]).optional().default(""),
+  /** One-time tasks or months of a recurring service. */
+  kind: z.enum(["", "one-time", "recurring", "quick"]).optional().default(""),
+  /** Recurring month ("yyyy-MM") or year ("yyyy"). */
+  period: z.union([z.literal(""), z.string().regex(/^\d{4}(-(0[1-9]|1[0-2]))?$/, "Invalid month")]).optional().default(""),
+  recurringService: z.string().optional().default(""),
+  client: z.string().optional().default(""),
   from: optionalDateString,
   to: optionalDateString,
   topLevel: z

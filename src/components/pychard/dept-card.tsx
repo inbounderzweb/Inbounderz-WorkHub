@@ -27,7 +27,7 @@ export function CartoonFace({ id, shirt, size = 32 }: { id: string; shirt: strin
   const hair = HAIR[(seed >> 3) % HAIR.length];
   const style = (seed >> 6) % 3;
   return (
-    <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden className="shrink-0 rounded-full" style={{ background: `color-mix(in oklch, ${shirt} 30%, #0b0d24)` }}>
+    <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden className="shrink-0 rounded-full" style={{ background: `color-mix(in oklch, ${shirt} 30%, var(--background))` }}>
       <path d="M6 40c0-9 6-13 14-13s14 4 14 13z" fill={shirt} />
       <circle cx="20" cy="18" r="9" fill={skin} />
       {style === 1 ? <circle cx="20" cy="7" r="3.6" fill={hair} /> : null}
@@ -143,7 +143,7 @@ export function DepartmentCard({ dept, side, pinned, onClose, className, person,
           {info.head ? <p className="truncate text-[11px] text-muted-foreground">Head: <span className="text-foreground">{info.head.name}</span></p> : null}
           <RequestChip info={info} />
         </div>
-        {pinned ? <button type="button" onClick={onClose} className="pointer-events-auto rounded-md p-1 text-muted-foreground hover:bg-white/10 hover:text-foreground" aria-label="Unpin department"><X className="size-4" /></button> : null}
+        {pinned ? <button type="button" onClick={onClose} className="pointer-events-auto rounded-md p-1 text-muted-foreground hover:bg-foreground/10 hover:text-foreground" aria-label="Unpin department"><X className="size-4" /></button> : null}
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -159,7 +159,7 @@ export function DepartmentCard({ dept, side, pinned, onClose, className, person,
 
         {statusTotal ? (
           <div className="px-4 pb-3">
-            <div className="flex h-2 w-full overflow-hidden rounded-full bg-white/[0.07]" role="img" aria-label="Tasks by status">
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-foreground/[0.07]" role="img" aria-label="Tasks by status">
               {STATUS_ORDER.map((s) => info.byStatus[s] ? <span key={s} title={`${STATUS_META[s].label}: ${info.byStatus[s]}`} style={{ width: `${(info.byStatus[s] / statusTotal) * 100}%`, background: STATUS_META[s].color }} /> : null)}
             </div>
             <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
@@ -177,7 +177,7 @@ export function DepartmentCard({ dept, side, pinned, onClose, className, person,
             <span className="text-xs text-muted-foreground">{t.estimatedHours != null ? <>of {hrs(t.estimatedHours)} estimated</> : "logged"}</span>
           </div>
           {estimatePct != null ? (
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]" role="img" aria-label={`${estimatePct}% of the estimate used`}>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.07]" role="img" aria-label={`${estimatePct}% of the estimate used`}>
               <span className="block h-full rounded-full" style={{ width: `${estimatePct}%`, background: overEstimate ? "var(--py-late)" : dept.color }} />
             </div>
           ) : null}
@@ -228,14 +228,14 @@ export function DepartmentCard({ dept, side, pinned, onClose, className, person,
                   <p className="flex items-center gap-2 text-xs font-medium">
                     <span className="size-1.5 shrink-0 rounded-full" style={{ background: PENDING_TONE[g.kind] ?? "#94a3b8" }} />
                     <span className="flex-1">{g.label}</span>
-                    {g.items.length || !g.hint ? <span className="py-num rounded-full bg-white/[0.07] px-1.5 text-[11px]">{g.count}</span> : null}
+                    {g.items.length || !g.hint ? <span className="py-num rounded-full bg-foreground/[0.07] px-1.5 text-[11px]">{g.count}</span> : null}
                   </p>
                   {g.hint ? <p className="ml-3.5 text-[11px] text-muted-foreground">{g.hint}</p> : null}
                   {g.items.length ? (
                     <ul className="mt-1 ml-3.5 space-y-1">
                       {g.items.map((it) => (
                         <li key={it.id}>
-                          <Link href={`/tasks/${it.id}`} className="group -mx-1.5 block rounded-md px-1.5 py-1 text-[11px] leading-snug hover:bg-white/[0.06] focus-visible:bg-white/[0.06] focus-visible:outline-none" title="Open task">
+                          <Link href={`/tasks/${it.id}`} className="group -mx-1.5 block rounded-md px-1.5 py-1 text-[11px] leading-snug hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-visible:outline-none" title="Open task">
                             <span className="text-muted-foreground">{it.taskNumber}</span> <span className="text-foreground group-hover:text-primary group-hover:underline">{it.title}</span>
                             <span className="block text-muted-foreground">{it.owner ?? "No owner"}{it.due ? ` · due ${day(it.due)}` : ""}</span>
                             {it.note ? <span className="block italic text-muted-foreground">“{it.note}”</span> : null}
@@ -275,11 +275,11 @@ export function DepartmentCard({ dept, side, pinned, onClose, className, person,
                   {w.canOpen ? <ChevronRight className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden /> : null}
                 </>
               );
-              const row = cn("group flex items-center gap-2.5 rounded-lg px-1.5 py-1.5", person === w.user.id && "bg-white/[0.08] ring-1 ring-[color:var(--ring-c)]");
+              const row = cn("group flex items-center gap-2.5 rounded-lg px-1.5 py-1.5", person === w.user.id && "bg-foreground/[0.08] ring-1 ring-[color:var(--ring-c)]");
               return (
                 <li key={w.user.id} ref={person === w.user.id ? picked : undefined} style={{ "--ring-c": dept.color } as React.CSSProperties}>
                   {w.canOpen ? (
-                    <Link href={`/pychard/people/${w.user.id}`} className={cn(row, "hover:bg-white/[0.06] focus-visible:bg-white/[0.06] focus-visible:outline-none")} title={`Open ${w.user.name}'s contribution`}>{body}</Link>
+                    <Link href={`/pychard/people/${w.user.id}`} className={cn(row, "hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-visible:outline-none")} title={`Open ${w.user.name}'s contribution`}>{body}</Link>
                   ) : (
                     <div className={row} title="You can open only your own page, or others with the Contributions permission">{body}</div>
                   )}

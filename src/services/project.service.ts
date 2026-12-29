@@ -57,6 +57,8 @@ import { oid, type Filter } from "./scope";
 import { listAttachments } from "./attachment.service";
 import { loadHandoverView } from "./handover.service";
 import { generateProjectCode, syncManagerMembership } from "./project-core";
+import { activeRecurringCount, createRecurringServiceFor, endRecurringServicesForProject } from "./recurring-service.service";
+import { periodOf } from "@/lib/recurring";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -223,7 +225,7 @@ export async function listProjects(
   const filter = { $and: and };
 
   if (query.minimal) {
-    const rows = await Project.find(filter).sort({ name: 1 }).limit(300).populate("departments", DEPT_REF_FIELDS).lean();
+    const rows = await Project.find(filter).sort({ name: 1 }).limit(300).populate("departments", DEPT_REF_FIELDS).populate("clientRef", "name").lean();
     return rows.map((p) => ({
       id: p._id.toString(),
       code: p.code,
@@ -238,6 +240,7 @@ export async function listProjects(
           : taskCreationDepartments(ctx, { _id: p._id, departments: (p.departments as any[]).map((d) => d._id) }),
       canRequestTasks: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user, "task:create") && (p.departments as any[]).length > 0,
       canAddDepartments: !p.isArchived && !["COMPLETED", "CANCELLED"].includes(p.status) && hasPermission(user, "task:create") && canManageProject(ctx, p._id),
+      clientRef: p.clientRef && typeof p.clientRef === "object" && "name" in (p.clientRef as any) ? { id: String((p.clientRef as any)._id), name: (p.clientRef as any).name } : null,
     }));
   }
 
@@ -455,7 +458,8 @@ async function notifyDepartmentHeads(project: { _id: any; name: string; code: st
   }
 }
 
-export async function createProject(user: CurrentUser, input: CreateInput): Promise<ProjectDTO> {
+/** `skipAllocationTasks`: the caller creates the project's tasks itself (Quick work). */
+export async function createProject(user: CurrentUser, input: CreateInput, opts: { skipAllocationTasks?: boolean } = {}): Promise<ProjectDTO> {
   if (["DRAFT", "HANDOVER_PENDING", "PM_ACCEPTED", "PM_REJECTED"].includes(input.status)) {
     throw unprocessable("Use the client handover workflow to create a project in this status", { status: "Set only by the handover workflow" });
   }
@@ -472,6 +476,21 @@ export async function createProject(user: CurrentUser, input: CreateInput): Prom
     input.client = linked.name;
   }
 
+  // Monthly deliverables: checked before anything is saved, so a bad row can't leave a half-made project.
+  const monthly = input.deliveryType === "MONTHLY" ? input.monthlyDeliverables : [];
+  const projectStatus = ["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role) ? input.status : "PLANNING";
+  if (monthly.length) {
+    if (!["PLANNING", "ACTIVE", "ON_HOLD"].includes(projectStatus)) {
+      throw unprocessable("A monthly project must start as Planning, Active or On hold", { status: "Choose Planning, Active or On hold" });
+    }
+    for (const [i, d] of monthly.entries()) {
+      if (!d.owner) continue;
+      const [u, dept]: any[] = await Promise.all([User.findById(d.owner).select("name status department").lean(), Department.findById(d.department).select("head").lean()]);
+      const eligible = u && u.status === "ACTIVE" && (String(u.department) === d.department || String(dept?.head) === d.owner || members.some((m) => m.user === d.owner && m.department === d.department));
+      if (!eligible) throw unprocessable(`${u?.name ?? "The selected employee"} can't take "${d.title}": pick someone from its department`, { [`monthlyDeliverables.${i}.owner`]: "Not in this department" });
+    }
+  }
+
   const project = await Project.create({
     code: await generateProjectCode(),
     name: input.name,
@@ -481,7 +500,7 @@ export async function createProject(user: CurrentUser, input: CreateInput): Prom
     description: input.description,
     notes: input.notes,
     // Only a Project Manager or Admin chooses a status; anyone else granted project creation gets the default.
-    status: ["PROJECT_MANAGER", "SUPER_ADMIN"].includes(user.role) ? input.status : "PLANNING",
+    status: projectStatus,
     priority: input.priority,
     budget: input.budget,
     approvalMode: input.approvalMode,
@@ -549,8 +568,36 @@ export async function createProject(user: CurrentUser, input: CreateInput): Prom
     }
   }
 
+  // Monthly deliverables: one task per month each (see recurring-service.service.ts).
+  const startPeriod = periodOf(input.startDate ? new Date(`${input.startDate}T00:00:00Z`) : new Date());
+  for (const d of monthly) {
+    await createRecurringServiceFor(user.id, project, {
+      title: d.title,
+      department: d.department,
+      projectService: null,
+      instructions: [d.instructions, (input.departmentMessages.find((m) => m.department === d.department)?.message ?? "")].filter(Boolean).join("\n\n"),
+      checklist: [],
+      durationMonths: d.durationMonths,
+      startPeriod,
+      firstStartDate: input.startDate && input.startDate.startsWith(startPeriod) ? input.startDate : null,
+      firstDueDate: null,
+      deliveryDay: d.deliveryDay,
+      priority: input.priority,
+      owner: d.owner || null,
+      backupOwner: null,
+    });
+  }
+
   // Everyone allocated gets their task right away (a department with nobody allocated: its head).
-  await createAllocationTasks(user, project._id);
+  // Departments whose work is monthly get their monthly tasks instead of an extra open-ended one.
+  const monthlyDepts = new Set(monthly.map((d) => d.department));
+  if (opts.skipAllocationTasks) {
+    // Nothing: the caller adds the work.
+  } else if (!monthly.length) await createAllocationTasks(user, project._id);
+  else {
+    const rest = [...new Set(input.departments)].filter((d) => !monthlyDepts.has(d));
+    if (rest.length) await createAllocationTasks(user, project._id, { departments: rest });
+  }
 
   const fresh = await Project.findById(project._id).populate("manager", USER_REF_FIELDS).populate("departments", DEPT_REF_FIELDS).lean();
   return toProjectDTO(fresh, (await progressFor([project._id])).get(String(project._id)) ?? EMPTY_PROGRESS, members.length + 1);
@@ -586,10 +633,15 @@ export async function updateProject(user: CurrentUser, id: string, input: Update
 
   if (update.status === "COMPLETED") {
     const open = await Task.countDocuments({ project: project._id, status: { $in: OPEN_TASK_STATUSES } });
-    if (open) throw conflict(`Cannot complete the project: ${open} task(s) are still open`);
+    if (open) {
+      const recurring = await activeRecurringCount(project._id);
+      const hint = recurring ? ` ${recurring} monthly recurring service(s) are still running: finish their months or cancel them on the Recurring tab first.` : "";
+      throw conflict(`Cannot complete the project: ${open} task(s) are still open.${hint}`);
+    }
     const tickets = await Ticket.countDocuments({ project: project._id, status: { $in: TICKET_OPEN_STATUSES } });
     if (tickets) throw conflict(`Cannot complete the project: ${tickets} ticket(s) are still open`);
   }
+  const closing = (update.status === "COMPLETED" || update.status === "CANCELLED") && project.status !== update.status;
 
   // Department changes
   let removedDepts: string[] = [];
@@ -627,6 +679,8 @@ export async function updateProject(user: CurrentUser, id: string, input: Update
     );
   }
   if (update.manager) await syncManagerMembership(project._id, update.manager as Types.ObjectId, user.id);
+  // A closed or cancelled project generates no more monthly tasks; what was delivered stays on record.
+  if (closing) await endRecurringServicesForProject(project._id, user.id, update.status === "COMPLETED" ? "Project closed" : "Project cancelled");
 
   const changes = diffFields(before, update, [
     "name", "client", "description", "notes", "priority", "status", "budget", "approvalMode", "startDate", "endDate", "manager", "departments",
