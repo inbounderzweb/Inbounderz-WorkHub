@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DELIVERABLE_LIMIT, DELIVERABLE_MAX_QUANTITY, TASK_PRIORITIES, TICKET_STATUSES } from "@/lib/constants";
+import { DELIVERABLE_LIMIT, DELIVERABLE_MAX_QUANTITY, TASK_PRIORITIES, TICKET_ROUTINGS, TICKET_STATUSES } from "@/lib/constants";
 import { objectId, optionalDateString, optionalObjectId } from "./common";
 
 const link = z
@@ -30,6 +30,8 @@ const ticketFields = {
   dueDate: optionalDateString,
   suggestedEmployee: optionalObjectId,
   projectManager: optionalObjectId,
+  /** DIRECT: assign to `suggestedEmployee` without approval. PROJECT_MANAGER: `projectManager` approves. Omitted = older behaviour. */
+  routing: z.enum(TICKET_ROUTINGS).nullable().optional(),
   /** Optional work context. With a project but no task, a task is created from the ticket on submission. */
   project: optionalObjectId,
   task: optionalObjectId,

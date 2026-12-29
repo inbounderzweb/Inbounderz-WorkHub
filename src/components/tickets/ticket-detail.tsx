@@ -428,7 +428,11 @@ export function TicketDetail({ id }: { id: string }) {
             <Row label="Raised by">{t.createdBy ? <Person name={t.createdBy.name} /> : "—"}</Row>
             <Row label="Project">{t.project ? <Link href={`/projects/${t.project.id}`} className="font-medium hover:underline">{t.project.name}</Link> : <span className="text-muted-foreground">None</span>}</Row>
             {t.project ? <Row label="Task">{t.task ? <Link href={`/tasks/${t.task.id}`} className="font-medium hover:underline">{t.task.taskNumber} · {t.task.title}</Link> : <span className="text-muted-foreground">Created on submission</span>}</Row> : null}
-            <Row label="Project Manager">{t.projectManager ? <Person name={t.projectManager.name} /> : "Department Project Managers"}</Row>
+            {t.routing === "DIRECT" ? (
+              <Row label="Routing"><span className="text-right">Automatic department routing<span className="block text-xs font-normal text-muted-foreground">Assigned directly, no approval</span></span></Row>
+            ) : (
+              <Row label="Project Manager">{t.projectManager ? <Person name={t.projectManager.name} /> : "Department Project Managers"}</Row>
+            )}
             <Row label="Assigned to">{t.assignee ? <Person name={t.assignee.name} /> : <span className="text-muted-foreground">Not assigned</span>}</Row>
             {t.assignee && t.assignedBy ? <Row label="Assigned by">{t.assignedBy.name}</Row> : null}
             <Row label="Assigned reviewer">
@@ -460,7 +464,8 @@ export function TicketDetail({ id }: { id: string }) {
             <Row label="Estimate">{t.estimatedHours != null ? `${t.estimatedHours} h` : "—"}</Row>
             <Row label="Created">{format(new Date(t.createdAt), "d MMM yyyy")}</Row>
             {t.completedAt ? <Row label="Completed">{format(new Date(t.completedAt), "d MMM yyyy")}</Row> : null}
-            {t.suggestedEmployee ? (
+            {/* With automatic routing the selected employee is the assignee, shown above. */}
+            {t.suggestedEmployee && t.routing !== "DIRECT" ? (
               <Row label="Suggested">
                 <span className="inline-flex flex-col items-end">
                   <Person name={t.suggestedEmployee.name} />

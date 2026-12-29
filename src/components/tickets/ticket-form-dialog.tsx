@@ -37,6 +37,8 @@ function defaults(t?: TicketDetailDTO): CreateTicketInput {
     dueDate: t?.dueDate?.slice(0, 10) ?? "",
     suggestedEmployee: t?.suggestedEmployee?.id ?? "",
     projectManager: t?.projectManager?.id ?? "",
+    // No default: the requester must choose automatic routing or a Project Manager.
+    routing: t?.routing ?? (t?.projectManager ? "PROJECT_MANAGER" : null),
     project: t?.project?.id ?? "",
     task: t?.task?.id ?? "",
     referenceLinks: t?.referenceLinks ?? [],
@@ -75,7 +77,8 @@ export function TicketFormDialog({
   const form = useForm<CreateTicketInput>({ resolver: zodResolver(createTicketSchema) as never, defaultValues: { ...defaults(ticket), ...initialValues, ...(initialProject ? { project: initialProject } : {}), ...(initialTask ? { task: initialTask.id } : {}) } });
   const { register, handleSubmit, control, formState, reset, setError, setValue } = form;
   const e = formState.errors;
-  const [target, referenceLinks, extraDepartments, projectId, dueDate] = useWatch({ control, name: ["targetDepartment", "referenceLinks", "additionalDepartments", "project", "dueDate"] });
+  const [target, referenceLinks, extraDepartments, projectId, dueDate, routing] = useWatch({ control, name: ["targetDepartment", "referenceLinks", "additionalDepartments", "project", "dueDate", "routing"] });
+  const direct = routing === "DIRECT";
   // A ticket raised from a calendar post (which passes initialValues) is on the calendar already.
   const offerCalendar = !isEdit && !initialTask && !initialValues;
   const extras = extraDepartments ?? [];
@@ -113,6 +116,8 @@ export function TicketFormDialog({
   const canChangeDept = !isEdit || ticket?.status === "DRAFT";
   const extraOptions = departments.filter((d) => d.id !== target && !extras.includes(d.id));
   const canChangeManager = !isEdit || (ticket.can.changeProjectManager ?? ticket.can.edit);
+  // Automatic routing assigns on submission, so it can only be chosen before the ticket is submitted.
+  const canRouteDirectly = !isEdit || ticket.status === "DRAFT";
 
   function addLink() {
     const v = linkDraft.trim();
@@ -136,21 +141,44 @@ export function TicketFormDialog({
 
   async function save(values: CreateTicketInput, draft: boolean) {
     const onCalendar = offerCalendar && addToCalendar;
+    const isDirect = values.routing === "DIRECT";
+    // Submitting (not saving a draft): the routing and, for automatic routing, the employee are required.
+    if (!draft && isDraft) {
+      if (!values.routing) return setError("projectManager", { message: "Choose automatic department routing or a Project Manager" }, { shouldFocus: true });
+      if (isDirect && !values.suggestedEmployee) return setError("suggestedEmployee", { message: "Select the employee who will work on this" }, { shouldFocus: true });
+    }
+    if (values.routing === "PROJECT_MANAGER" && !values.projectManager) return setError("projectManager", { message: "Select a Project Manager" }, { shouldFocus: true });
     if (onCalendar && !values.project) return setError("project", { message: "Pick a project to add this to its calendar" });
     if (onCalendar && !values.dueDate) return setError("dueDate", { message: "Pick the calendar date" }, { shouldFocus: true });
-    const body = { ...values, additionalDepartments: values.additionalDepartments ?? [], draft, projectManager: values.projectManager || null, suggestedEmployee: values.suggestedEmployee || null, dueDate: values.dueDate || null, project: values.project || null, task: values.task || null };
+    const body = {
+      ...values,
+      additionalDepartments: values.additionalDepartments ?? [],
+      draft,
+      routing: values.routing || undefined,
+      projectManager: isDirect ? null : values.projectManager || null,
+      suggestedEmployee: values.suggestedEmployee || null,
+      dueDate: values.dueDate || null,
+      project: values.project || null,
+      task: values.task || null,
+    };
     try {
       if (isEdit) {
         const { draft: _d, ...rest } = body;
         void _d;
         await api(`/api/tickets/${ticket.id}`, { method: "PATCH", body: canChangeDept ? rest : { ...rest, targetDepartment: undefined } });
         if (ticket.status === "DRAFT" && !draft) await api(`/api/tickets/${ticket.id}/actions`, { method: "POST", body: { action: "submit" } });
-        toast.success(draft || ticket.status !== "DRAFT" ? "Ticket updated" : "Ticket submitted for approval");
+        toast.success(draft || ticket.status !== "DRAFT" ? "Ticket updated" : isDirect ? "Ticket raised and assigned" : "Ticket submitted for approval");
         onSaved?.({ id: ticket.id });
       } else {
         const created = await api<TicketDTO>("/api/tickets", { method: "POST", body });
-        toast.success(draft ? "Draft saved" : `${created.ticketNumber} sent for approval`, {
-          description: draft ? undefined : created.projectManager ? `${created.projectManager.name} will review it before anyone is assigned.` : "The target department's Project Managers will review it before anyone is assigned.",
+        toast.success(draft ? "Draft saved" : created.assignee ? `${created.ticketNumber} assigned to ${created.assignee.name}` : `${created.ticketNumber} sent for approval`, {
+          description: draft
+            ? undefined
+            : created.assignee
+              ? "Assigned directly through automatic department routing. You review the finished work."
+              : created.projectManager
+                ? `${created.projectManager.name} will review it before anyone is assigned.`
+                : "The target department's Project Managers will review it before anyone is assigned.",
         });
         if (onCalendar) await putOnCalendar(values.project!, created.id);
         onSaved?.(created);
@@ -169,7 +197,7 @@ export function TicketFormDialog({
         <FormSurfaceHeader>
           <FormSurfaceTitle>{isEdit ? `Edit ${ticket.ticketNumber}` : "Raise a ticket"}</FormSurfaceTitle>
           <FormSurfaceDescription>
-            Ask your own department or another department for help. Choose a Project Manager to review the ticket and decide who works on it.
+            Ask your own department or another department for help. Use automatic department routing to assign someone directly, or choose a Project Manager to approve it and decide who works on it.
           </FormSurfaceDescription>
         </FormSurfaceHeader>
         <form id="ticket-form" onSubmit={handleSubmit((v) => save(v, false))} noValidate className="grid gap-4 sm:grid-cols-2">
@@ -266,21 +294,67 @@ export function TicketFormDialog({
               ) : null}
             </div>
           </FormRow>
-          <FormRow label="Project Manager (optional)" htmlFor="tk-manager" error={e.projectManager?.message ?? managersError?.message}
-            description={canChangeManager ? "Select a Project Manager by name. Changing the manager sends this ticket for approval again." : "This ticket is no longer editable."} className="sm:col-span-2">
+          <FormRow label="Routing" htmlFor="tk-manager" required error={e.projectManager?.message ?? managersError?.message}
+            description={
+              !canChangeManager ? "This ticket is no longer editable."
+                : direct ? "Assigned straight to the employee you select, without Project Manager approval."
+                : routing === "PROJECT_MANAGER" ? "The Project Manager approves the ticket and assigns it. Changing the manager sends it for approval again."
+                : isEdit && !isDraft ? "The target department's Project Managers approve this ticket. Pick one to send it to them by name."
+                : "Choose automatic department routing to assign someone directly, or a Project Manager to approve it first."
+            }
+            className="sm:col-span-2">
             <Controller control={control} name="projectManager" render={({ field }) => (
-              <Select value={field.value || "__automatic"} onValueChange={(value) => field.onChange(value === "__automatic" ? "" : value)} disabled={!canChangeManager || managersLoading}>
+              <Select
+                value={direct ? "__direct" : field.value || ""}
+                onValueChange={(value) => {
+                  if (value === "__direct") {
+                    setValue("routing", "DIRECT", { shouldDirty: true });
+                    field.onChange("");
+                  } else {
+                    setValue("routing", "PROJECT_MANAGER", { shouldDirty: true });
+                    field.onChange(value);
+                  }
+                }}
+                disabled={!canChangeManager || managersLoading}
+              >
                 <SelectTrigger id="tk-manager" className="w-full" aria-invalid={!!e.projectManager}>
-                  <SelectValue placeholder={managersLoading ? "Loading Project Managers…" : "Select a Project Manager"} />
+                  <SelectValue placeholder={managersLoading ? "Loading Project Managers…" : isEdit && !isDraft ? "Department Project Managers" : "Choose routing"} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__automatic">Automatic department routing</SelectItem>
+                  <SelectItem value="__direct" disabled={!canRouteDirectly}>
+                    Automatic department routing{canRouteDirectly ? " (assign directly)" : " (only before submitting)"}
+                  </SelectItem>
                   {managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id} disabled={manager.id === me.id}>{manager.name}{manager.id === me.id ? " (you — choose another reviewer)" : ""}</SelectItem>)}
                 </SelectContent>
               </Select>
             )} />
-            {!managersLoading && !managersError ? <p className="mt-1 text-xs text-muted-foreground">{managerOptions.length ? `Available Project Managers: ${managerOptions.map((manager) => manager.name).join(", ")}` : "No active Project Managers are available."}</p> : null}
+            {!managersLoading && !managersError && !direct ? <p className="mt-1 text-xs text-muted-foreground">{managerOptions.length ? `Available Project Managers: ${managerOptions.map((manager) => manager.name).join(", ")}` : "No active Project Managers are available."}</p> : null}
           </FormRow>
+          {routing ? (
+            <FormRow
+              label={direct ? "Select employee" : "Suggested employee (optional)"}
+              htmlFor="tk-suggest"
+              required={direct}
+              description={direct ? "The ticket is assigned to this person as soon as you submit." : "Only a hint for the Project Manager, who assigns the ticket when approving it."}
+              error={e.suggestedEmployee?.message}
+              className="sm:col-span-2"
+            >
+              <Controller control={control} name="suggestedEmployee" render={({ field }) => (
+                <EmployeePicker
+                  id="tk-suggest"
+                  options={direct ? people?.filter((p) => p.id !== me.id) : people}
+                  loading={peopleLoading}
+                  value={field.value || null}
+                  onChange={(v) => field.onChange(v ?? "")}
+                  allowClear={!direct}
+                  disabled={!target}
+                  placeholder={!target ? "Pick a department first" : direct ? "Select an employee" : "No preference"}
+                  emptyText="No employees found."
+                  invalid={!!e.suggestedEmployee}
+                />
+              )} />
+            </FormRow>
+          ) : null}
           <FormRow label="Description" htmlFor="tk-desc" required error={e.description?.message} className="sm:col-span-2">
             <Textarea id="tk-desc" rows={5} placeholder="What do you need, sizes / formats, where it will be used, anything the team should know" aria-invalid={!!e.description} {...register("description")} />
           </FormRow>
@@ -331,16 +405,6 @@ export function TicketFormDialog({
               </span>
             </label>
           ) : null}
-          <FormRow
-            label="Suggested employee (optional)"
-            htmlFor="tk-suggest"
-            description="Only a hint for the Project Manager. Nobody is assigned or notified because of it."
-            error={e.suggestedEmployee?.message}
-          >
-            <Controller control={control} name="suggestedEmployee" render={({ field }) => (
-              <EmployeePicker id="tk-suggest" options={people} loading={peopleLoading} value={field.value || null} onChange={(v) => field.onChange(v ?? "")} allowClear disabled={!target} placeholder={target ? "No preference" : "Pick a department first"} emptyText="No employees found." />
-            )} />
-          </FormRow>
           <FormRow label="Reference links (optional)" htmlFor="tk-link" error={linkError ?? undefined} className="sm:col-span-2" description="You can attach files after the ticket is created.">
             <div className="space-y-2">
               <div className="flex gap-2">
@@ -369,7 +433,7 @@ export function TicketFormDialog({
           ) : null}
           <Button type="submit" form="ticket-form" disabled={formState.isSubmitting}>
             {formState.isSubmitting ? <Spinner /> : null}
-            {isEdit && !isDraft ? "Save changes" : "Submit for approval"}
+            {isEdit && !isDraft ? "Save changes" : direct ? "Submit & assign" : "Submit for approval"}
           </Button>
         </FormSurfaceFooter>
       </FormSurfaceContent>
