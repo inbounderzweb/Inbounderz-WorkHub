@@ -25,6 +25,7 @@ export { ProjectService } from "./ProjectService";
 export { ProjectDepartment } from "./ProjectDepartment";
 export { ClientDepartment } from "./ClientDepartment";
 export { SeenItem } from "./SeenItem";
+export { Holiday } from "./Holiday";
 export { RequirementDispatch } from "./RequirementDispatch";
 export { PMAssignment } from "./PMAssignment";
 export { ServiceTypeOption } from "./ServiceTypeOption";

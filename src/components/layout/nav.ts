@@ -1,4 +1,4 @@
-import { BadgeCheck, Bell, Briefcase, FileBarChart, Building2, CheckSquare, ClipboardCheck, FolderKanban, Gauge, LayoutDashboard, ListChecks, Orbit, Settings, Ticket, UserCircle, Users, UserCheck, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Bell, Briefcase, CalendarHeart, FileBarChart, Building2, CheckSquare, ClipboardCheck, FolderKanban, Gauge, LayoutDashboard, ListChecks, Orbit, Settings, Ticket, UserCircle, Users, UserCheck, type LucideIcon } from "lucide-react";
 import { PYCHARD_ENABLED } from "@/lib/features";
 import type { Permission } from "@/lib/permissions";
 
@@ -45,6 +45,7 @@ export const NAV: NavSection[] = [
       { href: "/employees", label: "Employees", icon: Users, permission: "employee:read" },
       { href: "/access-requests", label: "Access requests", short: "Access", icon: UserCheck, permission: "access:approve" },
       { href: "/departments", label: "Departments", icon: Building2, permission: "department:read" },
+      { href: "/holidays", label: "Holidays", icon: CalendarHeart },
       { href: "/job-roles", label: "Job Roles", icon: BadgeCheck, permission: "department:update" },
       { href: "/workload", label: "Workload", icon: Gauge, permission: "workload:view" },
       { href: "/reports", label: "Reports", icon: FileBarChart, anyPermission: ["report:company", "report:project", "report:department"] },

@@ -40,6 +40,7 @@
     "test:recurring-rules": "tsx scripts/test-recurring-rules.ts",
     "test:recurring-services": "tsx scripts/test-recurring-services.ts",
     "test:quick-work": "tsx scripts/test-quick-work.ts",
+    "test:holidays": "tsx scripts/test-holidays.ts",
     "test:onboarding-transactions": "tsx scripts/test-onboarding-transactions.ts",
     "test:client-migration": "node scripts/test-client-migration.mjs",
     "test:onboarding-ui": "node scripts/test-onboarding-ui.mjs"
@@ -63,6 +64,7 @@
     "react-day-picker": "^10.0.2",
     "react-dom": "19.3.0",
     "react-hook-form": "^7.91.0",
+    "read-excel-file": "^9.3.33",
     "recharts": "^3.10.1",
     "server-only": "^0.0.1",
     "shadcn": "^4.23.0",

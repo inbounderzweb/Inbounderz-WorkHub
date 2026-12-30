@@ -1092,3 +1092,16 @@ export type RecurringServiceDTO = {
 };
 
 export type RecurringServiceDetailDTO = RecurringServiceDTO & { months: RecurringMonthDTO[] };
+
+/** A day on the company holiday calendar. `date` is the calendar day, yyyy-MM-dd. */
+export type HolidayDTO = {
+  id: string;
+  date: string;
+  name: string;
+  type: import("@/lib/holidays").HolidayType;
+  officeClosed: boolean;
+  note: string;
+  source: "UPLOAD" | "MANUAL";
+  updatedBy: UserRef | null;
+  updatedAt: string;
+};

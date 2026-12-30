@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import useSWR from "swr";
 import { addDays, addMonths, endOfMonth, endOfWeek, format, isSameMonth, startOfMonth, startOfWeek } from "date-fns";
-import { AlertCircle, CalendarDays, CheckSquare, ChevronLeft, ChevronRight, Megaphone, Ticket } from "lucide-react";
+import { AlertCircle, CalendarDays, CheckSquare, ChevronLeft, ChevronRight, Megaphone, PartyPopper, Ticket } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,6 +14,7 @@ import { formatDay } from "@/lib/dates";
 import { fetcher, qs } from "@/lib/http";
 import { cn } from "@/lib/utils";
 import type { AgendaItemDTO } from "@/types/agenda";
+import type { HolidayDTO } from "@/types/dto";
 import { OPEN_CALENDAR_EVENT } from "./events";
 
 const key = (d: Date) => format(d, "yyyy-MM-dd");
@@ -54,6 +55,8 @@ export function CalendarMenu() {
   // Today's count for the badge, whichever month is on screen.
   const { data: todays } = useSWR<AgendaItemDTO[]>(today ? `/api/me/agenda${qs({ from: today, to: today })}` : null, fetcher, { refreshInterval: 60_000 });
   const dueToday = todays?.length ?? 0;
+  // Company holidays (shared calendar), shown on the same days.
+  const { data: holidays } = useSWR<HolidayDTO[]>(from ? `/api/holidays${qs({ from, to })}` : null, fetcher, { revalidateOnFocus: false, keepPreviousData: true });
 
   if (!month) return null;
   const days: Date[] = [];
@@ -61,6 +64,9 @@ export function CalendarMenu() {
   const byDay = new Map<string, AgendaItemDTO[]>();
   for (const i of data ?? []) byDay.set(i.date, [...(byDay.get(i.date) ?? []), i]);
   const list = byDay.get(selected) ?? [];
+  const holidaysOn = new Map<string, HolidayDTO[]>();
+  for (const h of holidays ?? []) holidaysOn.set(h.date, [...(holidaysOn.get(h.date) ?? []), h]);
+  const selectedHolidays = holidaysOn.get(selected) ?? [];
   const goToday = () => { setSelected(today); setMonth(startOfMonth(new Date())); };
 
   return (
@@ -101,11 +107,16 @@ export function CalendarMenu() {
                 const k = key(d);
                 const items = byDay.get(k) ?? [];
                 const overdue = items.length > 0 && k < today;
+                const hol = holidaysOn.get(k) ?? [];
+                const closed = hol.some((h) => h.officeClosed);
                 return (
                   <button key={k} type="button" onClick={() => setSelected(k)} aria-pressed={selected === k}
-                    aria-label={`${format(d, "d MMMM")}${items.length ? `: ${items.length} due${overdue ? ", overdue" : ""}` : ""}`}
+                    aria-label={`${format(d, "d MMMM")}${hol.length ? `, ${hol.map((h) => h.name).join(", ")}` : ""}${items.length ? `: ${items.length} due${overdue ? ", overdue" : ""}` : ""}`}
+                    title={hol.length ? hol.map((h) => `${h.name}${h.officeClosed ? " (office closed)" : ""}`).join("\n") : undefined}
                     className={cn("relative mx-auto flex size-8 flex-col items-center justify-center rounded-full text-xs tabular transition-colors hover:bg-muted",
                       !isSameMonth(d, month) && "text-muted-foreground/60",
+                      closed && k !== today && "bg-red-50 font-semibold text-red-700 ring-1 ring-red-200 dark:bg-red-950/40 dark:text-red-300",
+                      !closed && hol.length > 0 && k !== today && "font-semibold text-amber-700",
                       k === today && "bg-primary font-semibold text-primary-foreground hover:bg-primary",
                       selected === k && k !== today && "bg-accent font-semibold text-accent-foreground ring-1 ring-primary/40")}>
                     {format(d, "d")}
@@ -117,6 +128,7 @@ export function CalendarMenu() {
             <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
               {Object.values(KIND).map((k) => <span key={k.label} className="flex items-center gap-1"><span className={cn("h-2.5 w-1 rounded-full", k.bar)} />{k.label}s</span>)}
               <span className="flex items-center gap-1"><span className="size-1.5 rounded-full bg-destructive" />Overdue</span>
+              <Link href="/holidays" className="flex items-center gap-1 hover:text-foreground"><span className="size-2.5 rounded-sm bg-red-50 ring-1 ring-red-200" />Holiday</Link>
             </div>
           </div>
 
@@ -126,12 +138,19 @@ export function CalendarMenu() {
               {selected === today ? "Today" : formatDay(selected, "EEEE")}<span className="font-normal text-muted-foreground"> · {formatDay(selected, "d MMMM")}</span>
             </p>
             <div className="flex-1 space-y-1.5 overflow-y-auto px-3 pb-3 scrollbar-thin">
+              {selectedHolidays.map((h) => (
+                <Link key={h.id} href="/holidays" className={cn("flex items-center gap-2 rounded-md border px-3 py-2 text-sm", h.officeClosed ? "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200" : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200")}>
+                  <PartyPopper className="size-4 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate font-medium">{h.name}</span>
+                  <span className="shrink-0 text-xs">{h.officeClosed ? "Office closed" : "Office open"}</span>
+                </Link>
+              ))}
               {isLoading && !data ? (
                 Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-14 rounded-md" />)
               ) : list.length ? (
                 list.map((i) => <AgendaRow key={`${i.kind}-${i.id}`} item={i} overdue={i.date < today} />)
               ) : (
-                <div className="flex h-full flex-col items-center justify-center gap-1 py-8 text-center">
+                selectedHolidays.length ? null : <div className="flex h-full flex-col items-center justify-center gap-1 py-8 text-center">
                   <CalendarDays className="size-8 text-muted-foreground/50" />
                   <p className="text-sm font-medium">Nothing due{selected === today ? " today" : ""}</p>
                   <p className="text-xs text-muted-foreground">Your posts, tasks and tickets show here on their due day.</p>
