@@ -12,7 +12,7 @@ import { humanize } from "@/lib/constants";
 import { fetcher } from "@/lib/http";
 import { cn } from "@/lib/utils";
 import type { BreakdownRow, ProjectReportDTO } from "@/types/report";
-import { DownloadCsv, FilterBar, fmtDay, fmtHours, fmtMoney, fmtPct, hrs, num, onTimeText, Stat, useReportFilters, varianceTone } from "./shared";
+import { DownloadReport, FilterBar, fmtDay, fmtHours, fmtMoney, fmtPct, hrs, num, onTimeText, Stat, useReportFilters, varianceTone } from "./shared";
 
 function Breakdown({ title, rows, currency, money, extra }: { title: string; rows: (BreakdownRow & { department?: string | null })[]; currency: string; money: boolean; extra?: "quotation" | "department" }) {
   if (!rows.length) return null;
@@ -62,7 +62,7 @@ export function ProjectReportView({ id }: { id: string }) {
       <PageHeader
         title={`${p.code} · ${p.name}`}
         description={[humanize(closed ? "CLOSED" : p.status), p.client, p.manager ? `Managed by ${p.manager.name}` : ""].filter(Boolean).join(" · ")}
-        actions={<DownloadCsv view="project" query={q} />}
+        actions={<DownloadReport view="project" query={q} />}
       />
       {p.partial ? <p className="flex items-center gap-2 rounded-lg border border-amber-300/60 bg-amber-50 p-2.5 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"><Lock className="size-4" />You see this project through your departments, so the figures cover only their work, and money is hidden.</p> : null}
       <FilterBar options={undefined} filters={filters} set={set} show={[]} />

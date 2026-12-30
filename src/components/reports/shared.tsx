@@ -3,8 +3,9 @@
 import { useCallback, useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { endOfMonth, endOfQuarter, endOfYear, format, startOfMonth, startOfQuarter, startOfYear, subMonths, subQuarters } from "date-fns";
-import { Download, FilterX, Info } from "lucide-react";
+import { ChevronDown, Download, FileSpreadsheet, FileText, FilterX, Info, Sheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -142,13 +143,29 @@ export function FilterBar({ options, filters, set, show = ["project", "departmen
   );
 }
 
-/** Downloads the report on screen as CSV (same filters, every row, not just this page). */
-export function DownloadCsv({ view, query, disabled }: { view: string; query: string; disabled?: boolean }) {
+const DOWNLOADS = [
+  { format: "xlsx", label: "Excel (.xlsx)", icon: FileSpreadsheet },
+  { format: "pdf", label: "PDF", icon: FileText },
+  { format: "csv", label: "CSV", icon: Sheet },
+] as const;
+
+/** Downloads the report on screen as Excel, PDF or CSV (same filters, every row, not just this page). */
+export function DownloadReport({ view, query, disabled }: { view: string; query: string; disabled?: boolean }) {
   const sep = query ? "&" : "?";
+  if (disabled) return <Button variant="outline" size="sm" disabled><Download className="size-4" /> Download</Button>;
   return (
-    <Button asChild={!disabled} variant="outline" size="sm" disabled={disabled}>
-      {disabled ? <span><Download className="size-4" /> CSV</span> : <a href={`/api/reports/${view}${query}${sep}format=csv`} download><Download className="size-4" /> Download CSV</a>}
-    </Button>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm"><Download className="size-4" /> Download <ChevronDown className="size-3.5 opacity-60" /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-40">
+        {DOWNLOADS.map((d) => (
+          <DropdownMenuItem key={d.format} asChild>
+            <a href={`/api/reports/${view}${query}${sep}format=${d.format}`} download><d.icon className="size-4" /> {d.label}</a>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

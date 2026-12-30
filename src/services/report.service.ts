@@ -5,6 +5,7 @@ import { forbidden, notFound, unprocessable } from "@/lib/api";
 import { recordAudit } from "@/lib/audit";
 import { DEFAULT_CURRENCY, OPEN_PROJECT_STATUSES, OPEN_TASK_STATUSES, humanize, type Currency } from "@/lib/constants";
 import { toCsv } from "@/lib/csv";
+import { hoursText as hoursFigure, tableDoc, toPdf, toXlsx, type ExportDoc, type ExportTable } from "@/lib/report-export";
 import { hasPermission } from "@/lib/permissions";
 import type { CostRateInput, ReportFilterInput } from "@/lib/validations/report";
 import { CostRate, DailyUpdate, Department, Milestone, Project, ProjectDepartment, ProjectMember, Task, Ticket, User, WorkloadSettings } from "@/models";
@@ -881,21 +882,22 @@ const dt = (v: string | null | undefined) => (v ? format(new Date(v), "yyyy-MM-d
 const amt = (v: number | null | undefined) => (v == null ? "" : v.toFixed(2));
 
 /** The same report as a spreadsheet. Built from the same functions as the screen, so the numbers match. */
-export async function reportCsv(scope: ReportScope, view: string, f: ReportFilterInput): Promise<{ filename: string; body: string }> {
+/** The rows behind each download, with a file name (no extension) and a title. */
+async function reportTable(scope: ReportScope, view: string, f: ReportFilterInput): Promise<{ name: string; title: string; header: string[]; rows: unknown[][] }> {
   const fin = scope.financials;
   const stamp = async () => { const r = await rangeOf(f); return `${r.label.from}_to_${r.label.to}`; };
   const cur = COMPANY_CURRENCY;
   switch (view) {
     case "timesheet": {
       const t = await reportTimesheet(scope, f, true);
-      return { filename: `timesheet_${await stamp()}.csv`, body: toCsv(
+      return { name: `timesheet_${await stamp()}`, title: "TIMESHEET REPORT", ...table(
         ["Date", "Start", "End", "Hours", "Person", "Email", "Project code", "Project", "Department", "Type", "Number", "Title", "Entry", "Edited", "Note", ...(fin ? [`Cost (${cur})`] : [])],
         t.items.map((e) => [d10(e.startedAt), dt(e.startedAt), e.endedAt ? dt(e.endedAt) : "running", h2(e.seconds), e.user?.name ?? "", e.user?.email ?? "", e.project?.code ?? "", e.project?.name ?? "Internal (no project)", e.department?.name ?? "", e.source === "TASK" ? "Task" : "Ticket", e.number, e.title, humanize(e.kind), e.edited ? "Yes" : "No", e.note, ...(fin ? [amt(e.cost)] : [])]),
       ) };
     }
     case "projects": {
       const p = await reportProjects(scope, f);
-      return { filename: `projects_${await stamp()}.csv`, body: toCsv(
+      return { name: `projects_${await stamp()}`, title: "PROJECTS REPORT", ...table(
         ["Code", "Project", "Client", "Manager", "Status", "Start", "Deadline", "First work", "Completed on", "Days late", "Tasks", "Completed", "Open", "Overdue", "Blocked", "Progress %", "Estimated h", "Hours to date", "Hours in range", "Effort variance %", ...(fin ? ["Currency", "Budget", "Dept. estimates", "Labour cost to date", "Labour cost in range", "Margin", "Margin %", "Budget used %", "Unrated hours"] : [])],
         p.rows.map((r) => [r.code, r.name, r.client, r.manager?.name ?? "", humanize(r.status), d10(r.startDate), d10(r.endDate), d10(r.firstWork), d10(r.completedOn), r.daysLate ?? "", r.tasks.total, r.tasks.completed, r.tasks.open, r.tasks.overdue, r.tasks.blocked, r.tasks.percent, r.estimatedHours ?? "", h2(r.secondsToDate), h2(r.secondsInRange), r.effortVariancePct ?? "",
           ...(fin ? (r.money ? [r.money.currency, amt(r.money.budget), amt(r.money.quotations), amt(r.money.costToDate), amt(r.money.costInRange), amt(r.money.margin), r.money.marginPct ?? "", r.money.burnPct ?? "", h2(r.money.unratedSeconds)] : ["", "", "", "", "", "", "", "", ""]) : [])]),
@@ -903,35 +905,35 @@ export async function reportCsv(scope: ReportScope, view: string, f: ReportFilte
     }
     case "project": {
       const r = await reportProject(scope, f.id, f);
-      return { filename: `project_${r.project.code}_${await stamp()}.csv`, body: toCsv(
+      return { name: `project_${r.project.code}_${await stamp()}`, title: "PROJECT REPORT", ...table(
         ["Task", "Title", "Department", "Owner", "Status", "Milestone", "Estimated h", "Logged h", "Variance %", "Start", "Due", "Completed", "Days late", ...(fin && r.project.money ? [`Cost (${cur})`] : [])],
         r.tasks.map((t) => [t.number, t.title, t.department ?? "", t.owner ?? "", humanize(t.status), t.milestone ?? "", t.estimatedHours ?? "", h2(t.seconds), t.variancePct ?? "", d10(t.startDate), d10(t.dueDate), d10(t.completedAt), t.daysLate ?? "", ...(fin && r.project.money ? [amt(t.cost)] : [])]),
       ) };
     }
     case "departments": {
       const d = await reportDepartments(scope, f);
-      return { filename: `departments_${await stamp()}.csv`, body: toCsv(
+      return { name: `departments_${await stamp()}`, title: "DEPARTMENTS REPORT", ...table(
         ["Department", "People", "Capacity h", "Hours", "Project hours", "Utilisation %", "Tasks completed", "Completed with due date", "On time", "Overdue now", "Estimated h (completed)", "Actual h (completed)", ...(fin ? [`Labour cost (${cur})`] : [])],
         d.rows.map((r) => [r.name, r.people, h2(r.capacitySeconds || null), h2(r.seconds), h2(r.projectSeconds), r.utilisationPct ?? "", r.tasksCompleted, r.completedWithDue, r.onTime, r.overdueNow, r.estimatedOfCompleted ?? "", h2(r.actualOfCompleted), ...(fin ? [amt(r.cost)] : [])]),
       ) };
     }
     case "people": {
       const p = await reportPeople(scope, f);
-      return { filename: `people_${await stamp()}.csv`, body: toCsv(
+      return { name: `people_${await stamp()}`, title: "PEOPLE REPORT", ...table(
         ["Employee", "Email", "Department", "Role", "Hours", "Project hours", "Internal hours", "Capacity h", "Utilisation %", "Days with time", "Daily-update hours", "Difference h", "Tasks completed", "On time", "Completed with due date", "Overdue now", "Open tasks", "Avg h per completed task", ...(fin ? [`Hourly cost (${cur})`, `Labour cost (${cur})`] : [])],
         p.rows.map((r) => [r.user.name, r.user.email, r.department?.name ?? "", r.role, h2(r.seconds), h2(r.projectSeconds), h2(r.internalSeconds), h2(r.capacitySeconds || null), r.utilisationPct ?? "", r.daysLogged, h2(r.reportedSeconds), r.reportedSeconds == null ? "" : h2(r.seconds - r.reportedSeconds), r.tasksCompleted, r.onTime, r.completedWithDue, r.overdueNow, r.openTasks, h2(r.avgSecondsPerTask), ...(fin ? [amt(r.hourlyCost), amt(r.cost)] : [])]),
       ) };
     }
     case "estimates": {
       const e = await reportEstimates(scope, f);
-      return { filename: `estimates_${await stamp()}.csv`, body: toCsv(
+      return { name: `estimates_${await stamp()}`, title: "ESTIMATE ACCURACY REPORT", ...table(
         ["Task", "Title", "Project", "Department", "Owner", "Completed", "Estimated h", "Logged h", "Variance %"],
         e.rows.map((r) => [r.number, r.title, r.project ?? "", r.department ?? "", r.owner ?? "", d10(r.completedAt), r.estimatedHours, h2(r.seconds), r.variancePct ?? ""]),
       ) };
     }
     case "delays": {
       const d = await reportDelays(scope, f);
-      return { filename: `delays_${format(new Date(), "yyyy-MM-dd")}.csv`, body: toCsv(
+      return { name: `delays_${format(new Date(), "yyyy-MM-dd")}`, title: "DELAYS AND BLOCKERS REPORT", ...table(
         ["Task", "Title", "Project", "Department", "Owner", "Status", "Due", "Days late", "Blocked", "Blocker reason", "Logged h"],
         d.tasks.map((t) => [t.number, t.title, t.project ?? "", t.department ?? "", t.owner ?? "", humanize(t.status), d10(t.dueDate), t.daysLate ?? "", t.blocked ? "Yes" : "No", t.reason, h2(t.seconds)]),
       ) };
@@ -939,5 +941,155 @@ export async function reportCsv(scope: ReportScope, view: string, f: ReportFilte
     default:
       throw unprocessable("This report can't be downloaded");
   }
+}
+
+const table = (header: string[], rows: unknown[][]) => ({ header, rows });
+
+/** A report as CSV (every row, the same filters as on screen). */
+export async function reportCsv(scope: ReportScope, view: string, f: ReportFilterInput): Promise<{ filename: string; body: string }> {
+  const t = await reportTable(scope, view, f);
+  return { filename: `${t.name}.csv`, body: toCsv(t.header, t.rows) };
+}
+
+const dayText = (v: string | Date | null | undefined) => (v ? format(new Date(v), "d MMM yyyy") : "—");
+
+/** A report as a styled Excel or PDF file. The project report gets its own layout; the others are their CSV table. */
+export async function reportFile(scope: ReportScope, view: string, f: ReportFilterInput, kind: "xlsx" | "pdf"): Promise<{ filename: string; body: Uint8Array; type: string }> {
+  let doc: ExportDoc;
+  if (view === "project") doc = await projectDoc(scope, f);
+  else {
+    const t = await reportTable(scope, view, f);
+    const r = await rangeOf(f);
+    const meta: ExportDoc["meta"] = view === "delays"
+      ? [{ label: "As of", value: dayText(new Date()) }]
+      : [{ label: "Period", value: `${dayText(r.label.from)} to ${dayText(r.label.to)}` }];
+    meta.push({ label: "Rows", value: t.rows.length });
+    doc = tableDoc(t.name, t.title, meta, t.header, t.rows);
+  }
+  if (kind === "xlsx") return { filename: `${doc.name}.xlsx`, body: await toXlsx(doc), type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
+  return { filename: `${doc.name}.pdf`, body: toPdf(doc, format(new Date(), "d MMM yyyy, HH:mm")), type: "application/pdf" };
+}
+
+const OPEN_WORK = ["IN_PROGRESS", "IN_REVIEW", "CHANGES_REQUESTED"];
+const PLANNED_WORK = ["BACKLOG", "TODO"];
+
+/** "Completed: A; B. In progress: C." for one department's tasks, longest lists cut short. */
+function activitiesText(tasks: { title: string; status: string }[]): string {
+  const part = (label: string, list: { title: string }[]) => {
+    if (!list.length) return "";
+    const shown = list.slice(0, 15).map((t) => t.title.trim()).join("; ");
+    return `${label}: ${shown}${list.length > 15 ? `; and ${list.length - 15} more` : ""}.`;
+  };
+  return [
+    part("Completed", tasks.filter((t) => t.status === "COMPLETED")),
+    part("In progress", tasks.filter((t) => OPEN_WORK.includes(t.status))),
+    part("On hold", tasks.filter((t) => t.status === "ON_HOLD")),
+    part("Planned", tasks.filter((t) => PLANNED_WORK.includes(t.status))),
+  ].filter(Boolean).join("\n");
+}
+
+/**
+ * The project report as a work report: details with the hours of each work area (department), the work
+ * areas with what was done in each, then the team, milestones, tasks and tickets. Hours are logged to date.
+ * Money is left out: these files are often shared outside the team.
+ */
+async function projectDoc(scope: ReportScope, f: ReportFilterInput): Promise<ExportDoc> {
+  const r = await reportProject(scope, f.id, f);
+  const p = r.project;
+  const H = (s: number) => Math.round(s / 36) / 100;
+  const live = r.tasks.filter((t) => t.status !== "CANCELLED");
+  const areaHours = r.departments.reduce((n, d) => n + d.secondsToDate, 0);
+  const totalSeconds = Math.max(areaHours, p.secondsToDate);
+
+  const meta: ExportDoc["meta"] = [
+    { label: "Project", value: `${p.code} · ${p.name}` },
+    { label: "Client", value: p.client || "—" },
+    { label: "Project Manager", value: p.manager?.name ?? "—" },
+    { label: "Status", value: humanize(p.status === "COMPLETED" ? "CLOSED" : p.status) },
+    { label: "Schedule", value: `${dayText(p.startDate)} to ${dayText(p.endDate)}${p.completedOn ? ` (closed ${dayText(p.completedOn)})` : p.daysLate && p.daysLate > 0 ? ` (${p.daysLate} days late)` : ""}` },
+    { label: "Progress", value: `${p.tasks.percent}% · ${p.tasks.completed} of ${p.tasks.total - p.tasks.cancelled} tasks completed` },
+    ...(p.partial ? [{ label: "Note", value: "Covers only the work of your departments" }] : []),
+    { label: "Estimated Hours", value: p.estimatedHours == null ? "—" : hoursFigure(p.estimatedHours), right: true },
+    ...r.departments.map((d) => ({ label: `${d.name} Hours`, value: hoursFigure(H(d.secondsToDate)), right: true })),
+    { label: "Total Hours", value: hoursFigure(H(totalSeconds)), right: true },
+  ];
+
+  const tables: ExportTable[] = [{
+    heading: "Work summary",
+    columns: [
+      { header: "No.", width: 5, align: "center" },
+      { header: "Work Area", width: 18 },
+      { header: "Detailed Activities", width: 62 },
+      { header: "Estimated", width: 8, hours: true },
+      { header: "Hours", width: 8, hours: true },
+    ],
+    rows: r.departments.map((d, i) => {
+      const mine = live.filter((t) => (t.department ?? null) === (d.id ? d.name : null));
+      return [i + 1, d.name, activitiesText(mine) || (d.secondsToDate ? "Ticket and support work." : "—"), d.estimatedHours, H(d.secondsToDate)];
+    }),
+    total: { label: "TOTAL HOURS", values: [p.estimatedHours, H(areaHours)] },
+  }];
+
+  if (r.people.length) tables.push({
+    heading: "Team",
+    columns: [
+      { header: "No.", width: 5, align: "center" },
+      { header: "Team Member", width: 26 },
+      { header: "Department", width: 22 },
+      { header: "Tasks Completed", width: 12, align: "center" },
+      { header: "Estimated", width: 10, hours: true },
+      { header: "Hours", width: 10, hours: true },
+    ],
+    rows: r.people.map((x, i) => [i + 1, x.name, x.department ?? "—", `${x.tasks.completed}/${x.tasks.total}`, x.estimatedHours, H(x.secondsToDate)]),
+    total: { label: "TOTAL HOURS", values: [H(r.people.reduce((n, x) => n + x.secondsToDate, 0))] },
+  });
+
+  if (r.milestones.length) tables.push({
+    heading: "Milestones",
+    columns: [
+      { header: "No.", width: 5, align: "center" },
+      { header: "Milestone", width: 34 },
+      { header: "Status", width: 12 },
+      { header: "Due", width: 12 },
+      { header: "Completed", width: 12 },
+      { header: "Tasks Done", width: 10, align: "center" },
+      { header: "Hours", width: 9, hours: true },
+    ],
+    rows: r.milestones.map((m, i) => [i + 1, m.title, humanize(m.status), dayText(m.dueDate), dayText(m.completedAt), `${m.completed}/${m.tasks}`, H(m.seconds)]),
+  });
+
+  if (r.tasks.length) tables.push({
+    heading: "Task details",
+    columns: [
+      { header: "No.", width: 5, align: "center" },
+      { header: "Task", width: 10 },
+      { header: "Title", width: 34 },
+      { header: "Department", width: 15 },
+      { header: "Owner", width: 15 },
+      { header: "Status", width: 12 },
+      { header: "Due", width: 11 },
+      { header: "Completed", width: 11 },
+      { header: "Estimated", width: 9, hours: true },
+      { header: "Hours", width: 8, hours: true },
+    ],
+    rows: r.tasks.map((t, i) => [i + 1, t.number, t.title, t.department ?? "—", t.owner ?? "—", humanize(t.status), dayText(t.dueDate), dayText(t.completedAt), t.estimatedHours, H(t.seconds)]),
+    total: { label: "TOTAL TASK HOURS", values: [H(r.tasks.reduce((n, t) => n + t.seconds, 0))] },
+  });
+
+  if (r.tickets.length) tables.push({
+    heading: "Tickets",
+    columns: [
+      { header: "No.", width: 5, align: "center" },
+      { header: "Ticket", width: 12 },
+      { header: "Title", width: 60 },
+      { header: "Status", width: 16 },
+      { header: "Hours", width: 9, hours: true },
+    ],
+    rows: r.tickets.map((t, i) => [i + 1, t.number, t.title, humanize(t.status), H(t.seconds)]),
+    total: { label: "TOTAL TICKET HOURS", values: [H(r.tickets.reduce((n, t) => n + t.seconds, 0))] },
+  });
+
+  const name = `project_${p.code}_report_${format(new Date(), "yyyy-MM-dd")}`;
+  return { name, title: `${p.name.toUpperCase()} – PROJECT WORK REPORT`, meta, tables };
 }
 

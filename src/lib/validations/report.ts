@@ -20,8 +20,8 @@ export const reportFilterSchema = z
     kind: z.enum(["", "TIMER", "MANUAL", "RUNNING", "EDITED"]).optional().default(""),
     page: z.coerce.number().int().min(1).max(10_000).default(1),
     pageSize: z.coerce.number().int().min(10).max(200).default(50),
-    /** `csv` downloads the same report as a spreadsheet. */
-    format: z.enum(["", "json", "csv"]).optional().default(""),
+    /** `csv`, `xlsx` or `pdf` downloads the same report as a file. */
+    format: z.enum(["", "json", "csv", "xlsx", "pdf"]).optional().default(""),
     /** Project report: which project. */
     id: optionalId,
   })

@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import type {
   DelaysReportDTO, DepartmentsReportDTO, EstimatesReportDTO, PeopleReportDTO, ProjectsReportDTO, ReportOptionsDTO, ReportSummaryDTO, TimesheetDTO,
 } from "@/types/report";
-import { DownloadCsv, type Filters, fmtDateTime, fmtDay, fmtHours, fmtMoney, fmtPct, hrs, num, onTimeText, Stat, varianceTone } from "./shared";
+import { DownloadReport, type Filters, fmtDateTime, fmtDay, fmtHours, fmtMoney, fmtPct, hrs, num, onTimeText, Stat, varianceTone } from "./shared";
 
 export type TabProps = { options: ReportOptionsDTO; filters: Filters; set: (p: Partial<Filters>) => void; query: (extra?: Record<string, string | number>) => string };
 
@@ -129,7 +129,7 @@ export function TimesheetTab({ options, filters, set, query }: TabProps) {
           <SelectTrigger className="h-8 w-40"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="__all">All entries</SelectItem><SelectItem value="TIMER">Timer only</SelectItem><SelectItem value="MANUAL">Typed in by hand</SelectItem><SelectItem value="EDITED">Corrected afterwards</SelectItem><SelectItem value="RUNNING">Running now</SelectItem></SelectContent>
         </Select>
-        <DownloadCsv view="timesheet" query={query()} disabled={!data?.total} />
+        <DownloadReport view="timesheet" query={query()} disabled={!data?.total} />
       </Toolbar>
       {error ? <ErrorState message={error.message} onRetry={() => mutate()} /> : null}
       {data ? (
@@ -206,7 +206,7 @@ export function ProjectsTab({ options, filters, set, query }: TabProps) {
           <SelectTrigger className="h-8 w-36"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="__all">All statuses</SelectItem><SelectItem value="OPEN">Open</SelectItem><SelectItem value="CLOSED">Closed</SelectItem><SelectItem value="CANCELLED">Cancelled</SelectItem></SelectContent>
         </Select>
-        <DownloadCsv view="projects" query={query()} disabled={!data?.rows.length} />
+        <DownloadReport view="projects" query={query()} disabled={!data?.rows.length} />
       </Toolbar>
       {error ? <ErrorState message={error.message} onRetry={() => mutate()} /> : null}
       {data ? (
@@ -267,7 +267,7 @@ export function DepartmentsTab({ options, query }: TabProps) {
   const total = data?.rows.reduce((n, r) => n + r.seconds, 0) ?? 0;
   return (
     <div className="space-y-4">
-      <Toolbar title="Departments"><DownloadCsv view="departments" query={query()} disabled={!data?.rows.length} /></Toolbar>
+      <Toolbar title="Departments"><DownloadReport view="departments" query={query()} disabled={!data?.rows.length} /></Toolbar>
       {error ? <ErrorState message={error.message} onRetry={() => mutate()} /> : null}
       <Panel title="Hours, capacity and delivery" description={data ? `${data.range.workingDays} working days in the period` : undefined}>
         {isLoading && !data ? <TableSkeleton rows={6} cols={8} /> : !data?.rows.length ? <EmptyState title="No departments" className="py-12" /> : (
@@ -313,7 +313,7 @@ export function PeopleTab({ options, query }: TabProps) {
   const fin = options.financials;
   return (
     <div className="space-y-4">
-      <Toolbar title="People"><DownloadCsv view="people" query={query()} disabled={!data?.rows.length} /></Toolbar>
+      <Toolbar title="People"><DownloadReport view="people" query={query()} disabled={!data?.rows.length} /></Toolbar>
       {error ? <ErrorState message={error.message} onRetry={() => mutate()} /> : null}
       <Panel title="Hours and delivery per person" description="Logged hours compared with capacity and with what people wrote in their daily updates">
         {isLoading && !data ? <TableSkeleton rows={8} cols={8} /> : !data?.rows.length ? <EmptyState title="Nobody to show" className="py-12" /> : (
@@ -357,7 +357,7 @@ export function EstimatesTab({ query }: TabProps) {
   const s = data?.summary;
   return (
     <div className="space-y-4">
-      <Toolbar title="Estimate accuracy"><DownloadCsv view="estimates" query={query()} disabled={!data?.rows.length} /></Toolbar>
+      <Toolbar title="Estimate accuracy"><DownloadReport view="estimates" query={query()} disabled={!data?.rows.length} /></Toolbar>
       {error ? <ErrorState message={error.message} onRetry={() => mutate()} /> : null}
       {s ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -405,7 +405,7 @@ export function DelaysTab({ query }: TabProps) {
   const { data, error, isLoading, mutate } = useReport<DelaysReportDTO>("delays", query());
   return (
     <div className="space-y-4">
-      <Toolbar title="Delays and blockers"><DownloadCsv view="delays" query={query()} disabled={!data?.tasks.length} /></Toolbar>
+      <Toolbar title="Delays and blockers"><DownloadReport view="delays" query={query()} disabled={!data?.tasks.length} /></Toolbar>
       <p className="text-xs text-muted-foreground">As of now, whatever the period: open work that is overdue or blocked.</p>
       {error ? <ErrorState message={error.message} onRetry={() => mutate()} /> : null}
       {data?.projects.length ? (
