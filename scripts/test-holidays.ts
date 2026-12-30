@@ -6,6 +6,7 @@ import mongoose from "mongoose";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import type { CurrentUser } from "@/lib/auth/current-user";
 import type { RoleKey } from "@/lib/constants";
+import { parseHolidayCommand, type CommandPlan } from "@/lib/holiday-command";
 import { holidaySummary, holidayTemplateCsv, parseCsv, parseHolidaySheet, toDay, toYes, weekdayName } from "@/lib/holidays";
 
 async function main() {
@@ -82,6 +83,58 @@ async function main() {
     assert.deepEqual(parseCsv('Date,Holiday,Note\r\n2 Oct 2027,"Gandhi, Jayanti","said ""hi"""\n'), [["Date", "Holiday", "Note"], ["2 Oct 2027", "Gandhi, Jayanti", 'said "hi"']]);
   });
 
+  const plan = (text: string, year = 2027) => {
+    const r = parseHolidayCommand(text, year);
+    assert.ok(r.ok, `"${text}" should be understood: ${!r.ok ? r.message : ""}`);
+    return r as CommandPlan;
+  };
+
+  await check("commands: weekday rules (all Sundays, 2nd & 4th Saturday, alternate, last Friday, weekends, month ranges)", () => {
+    const sundays = plan("All Sundays leave");
+    assert.equal(sundays.action, "add");
+    assert.equal(sundays.dates.length, 52);
+    assert.ok(sundays.dates.every((d) => new Date(`${d}T00:00:00Z`).getUTCDay() === 0));
+    assert.equal(sundays.name, "Weekly off (Sunday)");
+    assert.equal(sundays.officeClosed, true);
+    const sat = plan("2nd and 4th Saturday off");
+    assert.equal(sat.dates.length, 24);
+    assert.deepEqual(sat.dates.slice(0, 2), ["2027-01-09", "2027-01-23"], "2nd and 4th Saturday of January 2027");
+    assert.deepEqual(plan("second & fourth saturdays leave").dates, sat.dates);
+    assert.deepEqual(plan("alternate saturdays off").dates, sat.dates);
+    assert.match(plan("alternate saturdays off").notes[0], /2nd and 4th/);
+    assert.equal(plan("last friday of every month off").dates[0], "2027-01-29");
+    assert.equal(plan("weekends off in 2028").dates.length, 105 + 1, "2028 has 53 Saturdays and 53 Sundays");
+    assert.ok(plan("weekends off in 2028").dates.every((d) => d.startsWith("2028")));
+    assert.equal(plan("2nd and 4th Saturday off from April to December").dates.length, 18);
+    assert.equal(plan("every saturday in march and april").dates.length, 8);
+    assert.equal(plan("all sundays leave except in december").dates.length, 48);
+  });
+
+  await check("commands: dates, ranges, names, optional and working days", () => {
+    const yearEnd = plan("25 Dec to 31 Dec leave as Year-end break");
+    assert.equal(yearEnd.dates.length, 7);
+    assert.equal(yearEnd.name, "Year-end break");
+    assert.deepEqual(plan("25-31 dec off").dates, yearEnd.dates);
+    const pongal = plan("14 Jan Pongal as optional holiday");
+    assert.deepEqual([pongal.dates, pongal.name, pongal.type, pongal.officeClosed], [["2027-01-14"], "Pongal", "RESTRICTED", false]);
+    assert.equal(plan("mark 15/08 as Independence Day").name, "Independence Day");
+    assert.equal(plan('3 Nov "Office anniversary"').name, "Office anniversary");
+    const eve = plan("Dec 24 christmas eve office open");
+    assert.deepEqual([eve.action, eve.name, eve.officeClosed], ["add", "Christmas Eve", false], "listed, office open");
+    assert.deepEqual([plan("Make 2 Oct a working day").action, plan("Make 2 Oct a working day").dates], ["open", ["2027-10-02"]]);
+    const rm = plan("Remove all Sunday leave");
+    assert.deepEqual([rm.action, rm.weekdayRule, rm.dates.length], ["remove", true, 52]);
+    assert.deepEqual(plan("cancel 2nd saturday off in May").dates, ["2027-05-08"]);
+  });
+
+  await check("commands it can't read get a clear answer, never a guess", () => {
+    for (const text of ["holiday tomorrow", "30 feb leave", "make it nice", "every day in May"]) {
+      const r = parseHolidayCommand(text, 2027);
+      assert.equal(r.ok, false, text);
+      if (!r.ok) assert.ok(r.message.length > 10 && r.examples.length > 3);
+    }
+  });
+
   const server = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: "wiredTiger" } });
   process.env.MONGODB_URI = server.getUri("holidays");
   try {
@@ -130,6 +183,27 @@ async function main() {
       await assert.rejects(svc.createHoliday(admin, holidaySchema.parse({ date: "2027-10-02", name: "gandhi jayanti" })), /already/);
       await svc.deleteHoliday(admin, ganesh.id);
       assert.equal(await Holiday.exists({ _id: ganesh.id }), null);
+    });
+
+    await check("applying a command: add every Sunday, then remove only the weekly offs, then a working day", async () => {
+      const sundays = plan("All Sundays leave");
+      const rowsFor = (p: CommandPlan) => p.dates.map((date) => ({ date, name: p.name, type: p.type, officeClosed: p.officeClosed, note: "" }));
+      await svc.createHoliday(admin, holidaySchema.parse({ date: "2027-10-31", name: "Bhai Duj", type: "RESTRICTED" })); // a festival on a Sunday
+      const added = await svc.applyHolidayCommand(admin, { command: "All Sundays leave", add: rowsFor(sundays), removeIds: [], openIds: [] });
+      assert.equal(added.created, 52);
+      assert.equal((await svc.applyHolidayCommand(admin, { command: "All Sundays leave", add: rowsFor(sundays), removeIds: [], openIds: [] })).created, 0, "running it twice adds nothing");
+      const year = await list({ year: 2027 });
+      const weeklyOff = year.filter((h) => /\boff\b/i.test(h.name) && sundays.dates.includes(h.date));
+      assert.equal(weeklyOff.length, 52);
+      const removed = await svc.applyHolidayCommand(admin, { command: "Remove all Sunday leave", add: [], removeIds: weeklyOff.map((h) => h.id), openIds: [] });
+      assert.equal(removed.removed, 52);
+      assert.ok(await Holiday.exists({ name: "Bhai Duj" }), "the festival on a Sunday stays");
+      const gandhi = (await list({ year: 2027 })).find((h) => h.name === "Gandhi Jayanti")!;
+      assert.equal(gandhi.officeClosed, true);
+      assert.equal((await svc.applyHolidayCommand(admin, { command: "Make 2 Oct a working day", add: [], removeIds: [], openIds: [gandhi.id] })).opened, 1);
+      const after = (await list({ year: 2027 })).find((h) => h.name === "Gandhi Jayanti")!;
+      assert.deepEqual([after.officeClosed, after.source], [false, "MANUAL"], "still listed, office open");
+      await assert.rejects(svc.applyHolidayCommand(staff, { command: "All Sundays leave", add: rowsFor(sundays), removeIds: [], openIds: [] }), /administrator/);
     });
 
     await check("only an administrator can change the calendar", async () => {

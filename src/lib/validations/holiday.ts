@@ -28,3 +28,15 @@ export const holidayListQuerySchema = z
     to: day.optional(),
   })
   .refine((v) => !v.from || !v.to || v.from <= v.to, { path: ["to"], message: "The end date must be after the start" });
+
+const objectIdList = z.array(z.string().regex(/^[a-f\d]{24}$/i)).max(MAX_HOLIDAY_IMPORT_ROWS).optional().default([]);
+
+/** A confirmed command: the exact changes its preview showed. */
+export const holidayCommandSchema = z
+  .object({
+    command: z.string().trim().min(1).max(300),
+    add: z.array(holidaySchema).max(MAX_HOLIDAY_IMPORT_ROWS).optional().default([]),
+    removeIds: objectIdList,
+    openIds: objectIdList,
+  })
+  .refine((v) => v.add.length + v.removeIds.length + v.openIds.length > 0, { message: "Nothing to change" });

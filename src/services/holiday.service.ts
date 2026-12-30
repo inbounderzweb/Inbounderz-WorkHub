@@ -95,8 +95,9 @@ export async function deleteHoliday(user: CurrentUser, id: string): Promise<void
  * closed, note); everything else on the calendar is left as it is, so uploading again never loses days added
  * by hand. Returns what happened, for the confirmation.
  */
-export async function importHolidays(user: CurrentUser, input: z.output<typeof holidayImportSchema>): Promise<{ created: number; updated: number; unchanged: number }> {
+export async function importHolidays(user: CurrentUser, input: z.output<typeof holidayImportSchema>, opts: { source?: "UPLOAD" | "MANUAL"; audit?: boolean } = {}): Promise<{ created: number; updated: number; unchanged: number }> {
   assertManager(user);
+  const source = opts.source ?? "UPLOAD";
   const keys = input.rows.map((r) => ({ day: r.date, nameKey: r.name.toLowerCase() }));
   const existing: any[] = await Holiday.find({ $or: keys }).lean();
   const byKey = new Map(existing.map((h) => [`${h.day}|${h.nameKey}`, h]));
@@ -107,17 +108,32 @@ export async function importHolidays(user: CurrentUser, input: z.output<typeof h
     const old = byKey.get(`${r.date}|${nameKey}`);
     if (!old) {
       created++;
-      ops.push({ updateOne: { filter: { day: r.date, nameKey }, update: { $setOnInsert: { day: r.date, nameKey, name: r.name, type: r.type, officeClosed: r.officeClosed, note: r.note, source: "UPLOAD", createdBy: oid(user.id), updatedBy: oid(user.id) } }, upsert: true } });
+      ops.push({ updateOne: { filter: { day: r.date, nameKey }, update: { $setOnInsert: { day: r.date, nameKey, name: r.name, type: r.type, officeClosed: r.officeClosed, note: r.note, source, createdBy: oid(user.id), updatedBy: oid(user.id) } }, upsert: true } });
     } else if (old.type !== r.type || !!old.officeClosed !== r.officeClosed || (old.note ?? "") !== r.note || old.name !== r.name) {
       updated++;
-      ops.push({ updateOne: { filter: { _id: old._id }, update: { $set: { name: r.name, type: r.type, officeClosed: r.officeClosed, note: r.note, source: "UPLOAD", updatedBy: oid(user.id) } } } });
+      ops.push({ updateOne: { filter: { _id: old._id }, update: { $set: { name: r.name, type: r.type, officeClosed: r.officeClosed, note: r.note, source, updatedBy: oid(user.id) } } } });
     } else unchanged++;
   }
   if (ops.length) await Holiday.bulkWrite(ops, { ordered: false });
   const years = [...new Set(input.rows.map((r) => r.date.slice(0, 4)))].sort().join(", ");
-  await recordAudit({ actorId: user.id, action: "holiday.import", entityType: "Holiday", summary: `Uploaded the holiday list (${years}): ${created} added, ${updated} updated, ${unchanged} unchanged` });
+  if (opts.audit !== false) await recordAudit({ actorId: user.id, action: "holiday.import", entityType: "Holiday", summary: `Uploaded the holiday list (${years}): ${created} added, ${updated} updated, ${unchanged} unchanged` });
   return { created, updated, unchanged };
 }
 
 /** Plain-language label, e.g. for the calendar tooltip. */
 export const holidayLabel = (h: { name: string; type: HolidayType; officeClosed: boolean }) => `${h.name}${h.officeClosed ? " · office closed" : ` · ${HOLIDAY_TYPE_LABELS[h.type]}`}`;
+
+/**
+ * Applies a typed command once the administrator has confirmed its preview (lib/holiday-command.ts works out the
+ * days in the browser; this only does what was shown): add days (merged like an upload), remove entries, or make
+ * entries working days (office open, still listed). One audit entry records the command as typed.
+ */
+export async function applyHolidayCommand(user: CurrentUser, input: { command: string; add: Input[]; removeIds: string[]; openIds: string[] }): Promise<{ created: number; updated: number; removed: number; opened: number }> {
+  assertManager(user);
+  let created = 0, updated = 0;
+  if (input.add.length) ({ created, updated } = await importHolidays(user, { rows: input.add }, { source: "MANUAL", audit: false }));
+  const removed = input.removeIds.length ? (await Holiday.deleteMany({ _id: { $in: input.removeIds.map(oid) } })).deletedCount ?? 0 : 0;
+  const opened = input.openIds.length ? (await Holiday.updateMany({ _id: { $in: input.openIds.map(oid) }, officeClosed: true }, { $set: { officeClosed: false, source: "MANUAL", updatedBy: oid(user.id) } })).modifiedCount : 0;
+  await recordAudit({ actorId: user.id, action: "holiday.command", entityType: "Holiday", summary: `Holiday command "${input.command}": ${created} added, ${updated} updated, ${removed} removed, ${opened} made working days` });
+  return { created, updated, removed, opened };
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { toast } from "sonner";
 import { AlertTriangle, CalendarHeart, ChevronLeft, ChevronRight, Download, FileSpreadsheet, Pencil, Plus, Trash2, Upload } from "lucide-react";
@@ -34,6 +34,7 @@ import {
 import { api, ApiClientError, fetcher, qs } from "@/lib/http";
 import { cn } from "@/lib/utils";
 import type { HolidayDTO } from "@/types/dto";
+import { HolidayCommandBox } from "./holiday-command-box";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -56,6 +57,14 @@ export function HolidaysView() {
   const [show, setShow] = useState<"all" | "closed" | HolidayType>("all");
   const [editing, setEditing] = useState<HolidayDTO | { date: string } | null>(null);
   const [uploading, setUploading] = useState(false);
+  // Days just changed by the assistant glow on the year view for a few seconds.
+  const [flash, setFlash] = useState<Set<string>>(new Set());
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function flashDays(days: string[]) {
+    setFlash(new Set(days));
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlash(new Set()), 3500);
+  }
   const { data, error, isLoading, mutate } = useSWR<HolidayDTO[]>(`/api/holidays${qs({ year })}`, fetcher, { keepPreviousData: true });
 
   const list = useMemo(() => (data ?? []).filter((h) => show === "all" || (show === "closed" ? h.officeClosed : h.type === show)), [data, show]);
@@ -91,6 +100,8 @@ export function HolidaysView() {
         ) : null}
       />
 
+      {canManage ? <HolidayCommandBox year={year} onApplied={(y, days) => { setYear(y); void mutate(); flashDays(days); }} /> : null}
+
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center rounded-lg border bg-card">
           <Button variant="ghost" size="icon" onClick={() => setYear((y) => y - 1)} aria-label="Previous year"><ChevronLeft /></Button>
@@ -114,7 +125,7 @@ export function HolidaysView() {
 
       {error ? <ErrorState onRetry={() => mutate()} /> : (
         <>
-          <YearCalendar year={year} byDay={byDay} onPick={canManage ? (day) => { const h = byDay.get(day)?.[0]; setEditing(h ?? { date: day }); } : undefined} />
+          <YearCalendar year={year} byDay={byDay} flash={flash} onPick={canManage ? (day) => { const h = byDay.get(day)?.[0]; setEditing(h ?? { date: day }); } : undefined} />
 
           <div className="overflow-hidden rounded-lg border bg-card">
             {isLoading && !data ? <TableSkeleton rows={8} cols={6} /> : !list.length ? (
@@ -183,9 +194,14 @@ function downloadTemplate(year: number) {
 }
 
 /** Twelve small months. Office-closed days are red; other holidays get a dot; weekends are greyed. */
-function YearCalendar({ year, byDay, onPick }: { year: number; byDay: Map<string, HolidayDTO[]>; onPick?: (day: string) => void }) {
+function YearCalendar({ year, byDay, flash, onPick }: { year: number; byDay: Map<string, HolidayDTO[]>; flash: Set<string>; onPick?: (day: string) => void }) {
   return (
     <div className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-b pb-3 text-xs sm:col-span-2 lg:col-span-3 xl:col-span-4">
+        <span className="flex items-center gap-1.5"><span className="size-3.5 rounded bg-red-500" /><strong className="font-semibold">Holiday</strong><span className="text-muted-foreground">office closed</span></span>
+        <span className="flex items-center gap-1.5"><span className="size-3.5 rounded bg-amber-100 ring-1 ring-amber-300" /><strong className="font-semibold">Working day</strong><span className="text-muted-foreground">listed (optional holiday or festival), office open</span></span>
+        <span className="text-muted-foreground">Hover a day to see its name.{onPick ? " Click a day to add or change a holiday." : ""}</span>
+      </div>
       {MONTHS.map((name, m) => {
         const first = new Date(Date.UTC(year, m, 1)).getUTCDay();
         const lead = (first + 6) % 7; // Monday first
@@ -207,6 +223,7 @@ function YearCalendar({ year, byDay, onPick }: { year: number; byDay: Map<string
                   closed && "bg-red-500 font-semibold text-white",
                   !closed && hs.length > 0 && "bg-amber-100 font-medium text-amber-900",
                   onPick && "cursor-pointer hover:ring-2 hover:ring-primary/40",
+                  flash.has(day) && "z-10 animate-pulse ring-2 ring-violet-500 ring-offset-1 motion-reduce:animate-none",
                 );
                 return onPick ? (
                   <button key={day} type="button" className={cls} title={title || `Add a holiday on ${longDay(day)}`} onClick={() => onPick(day)}>{i + 1}</button>
@@ -218,11 +235,6 @@ function YearCalendar({ year, byDay, onPick }: { year: number; byDay: Map<string
           </div>
         );
       })}
-      <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground sm:col-span-2 lg:col-span-3 xl:col-span-4">
-        <span className="flex items-center gap-1.5"><span className="size-3 rounded bg-red-500" /> Office closed</span>
-        <span className="flex items-center gap-1.5"><span className="size-3 rounded bg-amber-100 ring-1 ring-amber-300" /> Holiday or festival (office open)</span>
-        {onPick ? <span>Click a day to add or change a holiday.</span> : null}
-      </div>
     </div>
   );
 }
