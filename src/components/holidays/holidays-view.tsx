@@ -36,6 +36,9 @@ import { cn } from "@/lib/utils";
 import type { HolidayDTO } from "@/types/dto";
 import { HolidayCommandBox } from "./holiday-command-box";
 
+/** Hidden for now. Set to true to show the Holiday assistant again. */
+const SHOW_HOLIDAY_ASSISTANT = false;
+
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const pad = (n: number) => String(n).padStart(2, "0");
 const longDay = (d: string) => `${Number(d.slice(8))} ${MONTHS[Number(d.slice(5, 7)) - 1].slice(0, 3)} ${d.slice(0, 4)}`;
@@ -100,7 +103,7 @@ export function HolidaysView() {
         ) : null}
       />
 
-      {canManage ? <HolidayCommandBox year={year} onApplied={(y, days) => { setYear(y); void mutate(); flashDays(days); }} /> : null}
+      {SHOW_HOLIDAY_ASSISTANT && canManage ? <HolidayCommandBox year={year} onApplied={(y, days) => { setYear(y); void mutate(); flashDays(days); }} /> : null}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center rounded-lg border bg-card">
